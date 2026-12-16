@@ -1,4 +1,4 @@
-"""Slice 1 (issue #13): an installed `ledger` command, with the three markers as no-op subcommands."""
+"""Slice 1 (issue #13): an installed `ledger` command, with recording markers."""
 
 import subprocess
 import sys
@@ -22,11 +22,12 @@ def test_help_from_any_folder(tmp_path):
         assert sub in r.stdout
 
 
-def test_markers_do_nothing_but_say_recording(tmp_path):
+def test_unbound_markers_never_claim_to_record(tmp_path):
     for args in (("start", "a-post"), ("end",), ("private",)):
-        r = run(*args, cwd=tmp_path)
-        assert r.returncode == 0
-        assert r.stdout.strip() == "Recording."
+        result = run(*args, cwd=tmp_path)
+        assert result.returncode != 0
+        assert "Recording." not in result.stdout
+        assert "Traceback" not in result.stderr
     assert list(tmp_path.iterdir()) == []
 
 
