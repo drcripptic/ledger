@@ -117,3 +117,24 @@ def test_writer_supplies_markers_and_saves_draft(session, monkeypatch):
     assert prompts == ['ledger start sample', 'draft', 'ledger end']
     assert Path('sample/post.md').read_text() == 'A sentence.\n'
     assert Path('.ledger/completed').exists()
+
+
+def test_refuse_unfinished_reply(session):
+    from ledger.recording import validate_markers
+    turn(session, 'a question', 'a draft')
+    turn(session, 'ledger end', 'end')
+    data = session.read_text().splitlines()
+    last = json.loads(data[-1])
+    last['message']['stop_reason'] = 'max_tokens'
+    session.write_text('\n'.join(data[:-1] + [json.dumps(last)]) + '\n')
+    with pytest.raises(ValueError, match="Incomplete"):
+        validate_markers(session, 'sample')
+
+
+def test_watch_never_reads_link_target(tmp_path):
+    from ledger.watch import watch
+    folder = tmp_path / 'q'
+    folder.mkdir()
+    (folder / 'post.md').symlink_to(__file__)
+    with pytest.raises(ValueError, match='link'):
+        watch('q', tmp_path, lambda: '', lambda _: pytest.fail(), lambda: False)

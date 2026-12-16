@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 
@@ -42,21 +43,21 @@ def cmd_snapshot(args):
 
 
 def cmd_start(args):
-    """Start recording for a post."""
+    from ledger.recording import start
     if not args.slug:
-        print("Error: start requires a slug argument", file=sys.stderr)
-        sys.exit(1)
+        raise ValueError("start requires a slug")
+    start(args.slug, args.session)
     print("Recording.")
 
 
 def cmd_end(args):
-    """End recording."""
-    print("Recording.")
+    from ledger.recording import end
+    end()
+    print("Saved privately.")
 
 
 def cmd_private(args):
-    """Mark as private."""
-    print("Recording.")
+    raise ValueError("Use ledger private at the start of the prompt in your writing chat")
 
 
 def cmd_import_claude_code(args):
@@ -127,9 +128,15 @@ def main():
     
     subparsers = parser.add_subparsers(dest="command", metavar="command")
     
+    from ledger.writer import write
+    writer = subparsers.add_parser("write", help="Start a new private writing chat")
+    writer.add_argument("slug")
+    writer.set_defaults(func=lambda args: write(args.slug))
+
     # start subcommand
     start_parser = subparsers.add_parser("start", help="Start recording for a post")
     start_parser.add_argument("slug", nargs="?", default="", help="Post slug")
+    start_parser.add_argument("--session", help="Writing session UUID")
     start_parser.set_defaults(func=cmd_start)
     
     # end subcommand
@@ -176,7 +183,12 @@ def main():
         parser.print_help()
         return
     
-    args.func(args)
+    try:
+        args.func(args)
+    except (EOFError, KeyboardInterrupt):
+        parser.error("Interrupted. Retain this folder and transcript for recovery.")
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":
