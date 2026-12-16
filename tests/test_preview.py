@@ -28,11 +28,17 @@ def recorded(tmp_path, monkeypatch):
         dict(type='tool_use', name='Read', input={'file_path': str(POST)}, id='a')])
     turn(path, 'ledger private a-hidden-sentinel', 'a-hidden-sentinel')
     turn(path, 'ledger end', 'Finished.')
+    rows = list(map(json.loads, path.read_text().splitlines()))
+    rows.insert(4, dict(type="user", sessionId=path.stem, message={
+        "content": [dict(type="tool_result", tool_use_id="a", content="draft")]}))
+    for i, row in enumerate(rows):
+        row['timestamp'] = f'2026-01-01T00:00:0{i}.000Z'
+    path.write_text(''.join(json.dumps(r)+'\n' for r in rows))
     seal(path)
     (POST.parent / '.ledger').mkdir(parents=True)
     POST.write_text(TEXT + ' My ending.')
     copies = POST.parent / '.ledger/snapshots.jsonl'
-    copies.write_text(json.dumps(dict(event='save', at='2026-01-01T00:00:01Z',
+    copies.write_text(json.dumps(dict(event='save', at='2026-01-01T00:00:03Z',
                                       text=POST.read_text())) + '\n')
     return path
 
@@ -53,8 +59,9 @@ def test_replay_is_private_and_complete(recorded):
         if f.is_file():
             assert not any(x in f.read_text() for x in ('a-hidden-sentinel', '.ledger/', recorded.stem))
     records = list(map(json.loads, (BUNDLE / 'sample/trace.jsonl').read_text().splitlines()))
-    assert records[-2]['text'] == POST.read_text()
-    assert records[-2]['ai']
+    last = [r for r in records if r.get('type') == 'snapshot'][-1]
+    assert last['text'] == POST.read_text()
+    assert last['ai']
 
 
 @pytest.mark.parametrize('change', [
@@ -101,3 +108,10 @@ def test_refuse_contaminated_or_incomplete_recording(recorded, change):
     run('preview', success=False)
     assert not BUNDLE.exists()
     assert not Path('docs').exists()
+
+
+def test_new_recording_cannot_bypass_review_with_old_commands(recorded):
+    for command in (('publish', 'sample'), ('site', '.'), ('import-claude-code', 'sample')):
+        run(*command, success=False)
+    assert not Path('docs').exists()
+    assert not Path('sample/trace.jsonl').exists()

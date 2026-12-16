@@ -128,6 +128,11 @@ def main():
     
     subparsers = parser.add_subparsers(dest="command", metavar="command")
     
+    from ledger.preview import show
+    review = subparsers.add_parser("preview", help="Build a private Replay from a finished session")
+    review.add_argument("--repo", type=Path, help="Private repository with existing published posts")
+    review.set_defaults(func=lambda args: show(args.repo))
+
     from ledger.writer import write
     writer = subparsers.add_parser("write", help="Start a new private writing chat")
     writer.add_argument("slug")
@@ -183,6 +188,10 @@ def main():
         parser.print_help()
         return
     
+    if args.command in {"publish", "site", "import-claude-code"}:
+        root = Path(getattr(args, "root", getattr(args, "posts", ".")))
+        if any((p / ".ledger/session").exists() for p in (Path.cwd(), root)):
+            parser.error("Use preview in a dedicated writing session")
     try:
         args.func(args)
     except (EOFError, KeyboardInterrupt):

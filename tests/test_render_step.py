@@ -12,6 +12,7 @@ joined with "\n":
 
 The exchange part, for an exchange step, one line each:
 - <div class="model">model</div>, left out when the model is None;
+- <time>UTC timestamp</time> when available;
 - <div class="prompt">prompt</div>;
 - <div class="reply">reply</div>;
 - for each tool: <details class="tool"><summary>summary</summary><pre>detail</pre></details>.
@@ -48,6 +49,7 @@ def test_an_exchange_step_whole():
         '<section id="x1" class="step exchange">',
         '<div class="exchange">',
         '<div class="model">claude-opus-5-5</div>',
+        '<time>2026-11-11T09:00:00Z</time>',
         '<div class="prompt">Draft it.</div>',
         '<div class="reply">Here.</div>',
         '</div>',

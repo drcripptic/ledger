@@ -368,6 +368,26 @@ ins.earlier.ai { opacity: 0.7; }
 ins.earlier.writer { opacity: 0.7; }
 .row { margin-bottom: 1em; }
 .move { margin-top: 1em; }
+body { color:#202a30; background:#f9f8f4; max-width:1120px; padding:4vw; margin:auto; font:17px/1.55 system-ui,sans-serif; }
+h1 { font: bold clamp(2rem,5vw,3.5rem)/1.1 Georgia,serif; margin:.6em 0; }
+body>p, time, .model { color:#53616b; font-size:.92rem; }
+.row, .move { display:flex; gap:.45em; flex-wrap:wrap; padding:.8em 0; clear:both; }
+a { color:#234fa5; background:white; border:1px solid #d5dadd; border-radius:6px; text-decoration:none; padding:.35em .8em; }
+a:hover, a:focus { background:#e5edff; }
+.step { scroll-margin-top:10em; }
+.step>div { box-sizing:border-box; padding:1.5em; overflow-wrap:anywhere; }
+.step>.exchange { background:#edf0ef; border-radius:10px; }
+.post { white-space:pre-wrap; font:1.28rem/1.65 Georgia,serif; }
+.prompt { font-weight:600; margin:1em 0; }
+.reply, .prompt, pre { white-space:pre-wrap; }
+details { margin-top:1em; }
+summary { cursor:pointer; }
+.ai { color:#184fbd; }
+.writer { color:#a74405; }
+@media (min-width:760px) {
+  .step>.exchange { float:left; width:44%; }
+  .post { margin-left:46%; }
+}
 </style>"""
 
     recs = records[1:] if records and "ledger_trace" in records[0] else records
@@ -430,6 +450,9 @@ ins.earlier.writer { opacity: 0.7; }
 
     header_after = "" if not revised_note else revised_note + "\n"
 
+    if any(r.get("by") == "mixed" for r in recs):
+        header_after += ('<p>Authorship is estimated. Matches of six or more words count as AI text. '
+                         'Short or repeated phrases can be misattributed.</p>')
     page = f'''<!doctype html>
 <html lang="en">
 <head>
@@ -462,6 +485,8 @@ def render_step(step: Step) -> str:
         exchange = step.exchange
         if exchange["model"] is not None:
             lines.append(f'<div class="model">{esc(exchange["model"])}</div>')
+        if exchange.get("at"):
+            lines.append(f'<time>{esc(exchange["at"])}</time>')
         lines.append(f'<div class="prompt">{esc(exchange["prompt"])}</div>')
         lines.append(f'<div class="reply">{esc(exchange["reply"])}</div>')
 

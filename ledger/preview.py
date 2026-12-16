@@ -1,0 +1,151 @@
+"""Build a private, reviewable copy from exactly one finished recording."""
+import hashlib
+import json
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+from ledger.destination import destination
+from ledger.publish import Refused, publish, scan
+from ledger.recording import DONE, STATE, validate_markers
+
+PREVIEW = STATE / "preview"
+METADATA = {
+    "session-owner", "queue-operation", "data-flow-records", "atis-latch",
+    "api-request-shape", "api-request-blob", "api-request", "last-prompt",
+    "cost-state", "mode",
+}
+ATTACHMENTS = {"environment", "model", "session_context", "date",
+               "credential_org", "prompt_snapshot"}
+
+
+def require(condition, message):
+    if not condition:
+        raise Refused(message)
+
+
+def check_text(text):
+    if scan([{"type": "input", "text": text}]) or re.search(
+            r"(?i)(?:\.ledger/|\b(?:AGENTS|CLAUDE|CHARTER|STATUS)\.md\b|"
+            r"<system-reminder>|<environment_context>|/Users/Shared/)", text):
+        raise Refused("Unexpected private content. Review the recording privately.")
+
+
+def inspect_session(data, post):
+    """Check original inputs before the importer shortens any tool data."""
+    pending = set()
+    for line in data.splitlines():
+        row = json.loads(line)
+        kind = row["type"]
+        require(not any(row.get(k) for k in ("isMeta", "isSidechain", "isCompactSummary")),
+                "Unrelated session context")
+        if kind == "attachment":
+            a = row["attachment"]
+            require(a["type"] in ATTACHMENTS, "Unexpected attached context")
+            if a["type"] == "session_context":
+                require(set(a["context"]) <= {"userEmail"}, "Unexpected session context")
+        elif kind in ("user", "assistant"):
+            message = row["message"]
+            content = message["content"]
+            check_text(json.dumps(content, ensure_ascii=False))
+            if isinstance(content, str):
+                require(kind == "user" and not pending and
+                        (row.get("origin") or {}).get("kind", "human") == "human",
+                        "Unexpected prompt source or unfinished tool")
+                continue
+            for block in content:
+                token = block["type"]
+                if kind == "user":
+                    require(token == "tool_result" and block["tool_use_id"] in pending,
+                            "Unmatched tool result")
+                    pending.remove(block["tool_use_id"])
+                elif token == "tool_use":
+                    args = block["input"]
+                    require(block["name"] == "Read" and args == {"file_path": str(post)}
+                            and block["id"] not in pending, "Unexpected tool or file access")
+                    pending.add(block["id"])
+                else:
+                    require(token in ("text", "thinking"), "Unexpected reply content")
+        else:
+            require(kind in METADATA, "Unrecognized session record")
+    require(not pending, "Unfinished tool call")
+
+
+def files(tree):
+    require(not tree.is_symlink(), "Linked folder")
+    for p in sorted(tree.rglob("*")):
+        require(not p.is_symlink(), "Linked file in bundle")
+        if not p.is_dir():
+            require(p.is_file(), "Unexpected file in bundle")
+            yield p
+
+
+def digest(tree):
+    entries = [(str(p.relative_to(tree)), hashlib.sha256(p.read_bytes()).hexdigest())
+               for p in files(tree)]
+    return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+
+
+def recording():
+    info = json.loads((STATE / "session").read_text())
+    slug = info["slug"]
+    post = destination(slug)
+    folder = STATE / "transcripts"
+    path = folder / (info["session"] + ".jsonl")
+    require(not STATE.is_symlink() and not folder.is_symlink() and
+            list(folder.iterdir()) == [path], "Ambiguous session")
+    data = validate_markers(path, slug)
+    require(DONE.read_text() == hashlib.sha256(data).hexdigest(), "Recording changed")
+    inspect_session(data, post)
+    snapshots = post.parent / ".ledger/snapshots.jsonl"
+    require(not any(p.is_symlink() for p in (post.parent, post, snapshots.parent, snapshots)),
+            "Linked recording")
+    copies = [json.loads(line) for line in snapshots.read_text().splitlines()]
+    require(copies and all(c.get("event") == "save" and set(c) == {"event", "at", "text"}
+                           for c in copies), "Missing or unexpected draft history")
+    require(copies[-1]["text"] == post.read_text(), "Post changed after recording")
+    check_text(post.read_text())
+    return slug, path, post, snapshots
+
+
+def preview(repo=None):
+    slug, transcript, post, snapshots = recording()
+    require(not PREVIEW.is_symlink(), "Linked preview")
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        stage = Path(tmp) / "candidate"
+        draft = stage / slug
+        draft.mkdir(parents=True)
+        if repo is not None and (repo / "docs").exists():
+            # Only already published posts participate in the existing index.
+            docs = repo / "docs"
+            list(files(docs))
+            require(not (docs / slug).exists(), "A new post needs a fresh destination")
+            shutil.copytree(docs, stage / "docs")
+            for item in docs.iterdir():
+                if item.is_dir() and (item / "trace.jsonl").exists():
+                    destination(item.name)
+                    existing = stage / item.name
+                    existing.mkdir()
+                    for name in ("post.md", "trace.jsonl"):
+                        shutil.copyfile(item / name, existing / name)
+        shutil.copyfile(post, draft / "post.md")
+        (draft / ".ledger").mkdir()
+        shutil.copyfile(snapshots, draft / ".ledger/snapshots.jsonl")
+        version = publish(slug, stage, [transcript])
+        shutil.rmtree(draft / ".ledger")
+        for item in list(stage.iterdir()):
+            if item.name not in ("docs", slug):
+                shutil.rmtree(item)
+        for candidate in files(stage):
+            check_text(candidate.read_text())
+        if PREVIEW.exists():
+            shutil.rmtree(PREVIEW)
+        stage.rename(PREVIEW)
+    return slug, version, digest(PREVIEW)
+
+
+def show(repo=None):
+    slug, version, checksum = preview(repo)
+    print("Private preview:", (PREVIEW / "docs" / slug / "index.html").resolve().as_uri())
+    print(f"{slug} v{version} SHA-256 {checksum}")
