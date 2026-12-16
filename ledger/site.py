@@ -384,6 +384,15 @@ details { margin-top:1em; }
 summary { cursor:pointer; }
 .ai { color:#184fbd; }
 .writer { color:#a74405; }
+.post span.writer::before { content:"✎ "; }
+ins.ai { text-decoration:none; background:#deebff; }
+ins.writer { background:#ffe8d3; }
+.post:empty::before { content:"No saved draft yet. Choose Next to see the first draft."; color:#53616b; }
+.step:not(.exchange)>.exchange { background:transparent; color:#53616b; }
+body>p { font-size:1rem; max-width:74ch; }
+.model::before { content:"Model · "; }
+.prompt::before { content:"Prompt"; display:block; font-weight:400; color:#53616b; }
+.reply::before { content:"Reply"; display:block; font-weight:600; }
 @media (min-width:760px) {
   .step>.exchange { float:left; width:44%; }
   .post { margin-left:46%; }
@@ -403,11 +412,13 @@ summary { cursor:pointer; }
                     fm_len = len(fm)
                     adjusted = []
                     for start, end in r["ai"]:
+                        # Drop ranges entirely within the front matter
+                        if end <= fm_len:
+                            continue
                         # Shift range past the front matter
-                        new_start = max(start - fm_len, 0)
+                        new_start = max(start, fm_len) - fm_len
                         new_end = end - fm_len
-                        # Drop ranges entirely within the front matter (start < fm_len)
-                        if start >= fm_len and new_end > 0:
+                        if new_end > 0:
                             adjusted.append([new_start, new_end])
                     r["ai"] = adjusted
         stripped.append(r)
@@ -427,9 +438,14 @@ summary { cursor:pointer; }
         formatted_date = f"{day} {months[month_num - 1]} {year}"
         revised_note = f'<p class="revised">Revised {revision_count} {time_word}, last on {formatted_date}.</p>'
 
+    sampled = any(step.kind == "mixed" for step in step_list)
     nav_links = []
     for step in step_list:
         label_esc = html.escape(step.label)
+        if step.kind == "mixed":
+            label_esc = "Draft " + step.id.removeprefix("edit-")
+        if sampled and step.kind == "exchange":
+            label_esc = "Exchange " + html.escape(step.id.removeprefix("x"))
         nav_links.append(f'<a href="#{step.id}">{label_esc}</a>')
     nav_row = '<nav class="row">' + " ".join(nav_links) + '</nav>'
 
@@ -445,13 +461,21 @@ summary { cursor:pointer; }
         section_lines.append(step_html)
 
     sections = "\n".join(section_lines)
+    if sampled:
+        active = ", ".join(
+            f'body:has(#{step.id}:target) .row a[href="#{step.id}"]'
+            for step in step_list if step.id.replace("-", "").isalnum()
+        )
+        styles = styles.replace("</style>", active + ', body:not(:has(:target)) .row a:last-child '
+                                '{ color:white; background:#234fa5; }\n</style>')
 
     escaped_title = html.escape(title)
 
     header_after = "" if not revised_note else revised_note + "\n"
 
     if any(r.get("by") == "mixed" for r in recs):
-        header_after += ('<p>Authorship is estimated. Matches of six or more words count as AI text. '
+        header_after += ('<p>Authorship is estimated. Blue marks AI text and orange underlining marks writer edits. '
+                         'Matches of six or more words count as AI text. '
                          'Short or repeated phrases can be misattributed.</p>')
     page = f'''<!doctype html>
 <html lang="en">
@@ -498,7 +522,15 @@ def render_step(step: Step) -> str:
         if step.kind == "writer":
             text = "The writer&#x27;s own editing."
         elif step.kind == "mixed":
-            text = "The writer&#x27;s editing, split from the AI&#x27;s by matching."
+            added = {run.by for run in step.runs if run.state == "added" and run.text.strip()}
+            if added == {"ai"}:
+                text = "This draft adds text matching the AI reply."
+            elif added == {"writer"}:
+                text = "Writer addition. The new words did not match the AI reply."
+            elif added:
+                text = "Writer additions and text matching the AI reply appear together."
+            else:
+                text = "Saved draft."
         elif step.kind == "withheld":
             n = int(step.label.split()[0])
             suffix = "exchange" if n == 1 else "exchanges"

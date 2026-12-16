@@ -58,10 +58,10 @@ def scan(records):
     return None
 
 
-def publish(slug, root, transcripts=(), out="docs"):
+def publish(slug, root, transcripts=(), out="docs", *, offset=0):
     root = Path(root)
     try:
-        import_claude_code(slug, list(transcripts), root)
+        import_claude_code(slug, list(transcripts), root, offset=offset)
     except ValueError as e:
         raise Refused(str(e)) from None
     path = root / slug / "trace.jsonl"

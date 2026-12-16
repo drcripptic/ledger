@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ledger.destination import destination
 from ledger.publish import Refused, publish, scan
+from ledger.site import build
 from ledger.recording import DONE, STATE, validate_markers
 
 PREVIEW = STATE / "preview"
@@ -88,12 +89,14 @@ def digest(tree):
 
 
 def recording():
+    require(not STATE.is_symlink() and not DONE.is_symlink() and
+            not (STATE / "session").is_symlink(), "Linked session state")
     info = json.loads((STATE / "session").read_text())
     slug = info["slug"]
     post = destination(slug)
     folder = STATE / "transcripts"
     path = folder / (info["session"] + ".jsonl")
-    require(not STATE.is_symlink() and not folder.is_symlink() and
+    require(not folder.is_symlink() and
             list(folder.iterdir()) == [path], "Ambiguous session")
     data = validate_markers(path, slug)
     require(DONE.read_text() == hashlib.sha256(data).hexdigest(), "Recording changed")
@@ -105,12 +108,45 @@ def recording():
     require(copies and all(c.get("event") == "save" and set(c) == {"event", "at", "text"}
                            for c in copies), "Missing or unexpected draft history")
     require(copies[-1]["text"] == post.read_text(), "Post changed after recording")
-    check_text(post.read_text())
+    for copy in copies:
+        check_text(copy["text"])
+    marks = [line for line in post.read_text().splitlines()
+             if re.match(r"""^\s*["']?private["']?\s*:""", line, re.I)]
+    require(len(marks) <= 1 and all(line.startswith("private:") for line in marks),
+            "Ambiguous private mark. Use one private: [x1] line.")
     return slug, path, post, snapshots
+
+
+def source_digest(*paths):
+    return [hashlib.sha256(path.read_bytes()).hexdigest() for path in paths]
+
+
+def base_digest(repo, slug):
+    empty = hashlib.sha256(b"[]").hexdigest()
+    if repo is None:
+        return [empty, None]
+    private = repo / slug
+    return [digest(repo / "docs"), digest(private) if private.exists() else None]
+
+
+def append_revision(stage, slug, old):
+    """Map fresh local IDs onto the end of the existing published trace."""
+    trace = stage / slug / "trace.jsonl"
+    previous = list(map(json.loads, old.splitlines()))
+    version = previous[-1]["version"] + 1
+
+    new = list(map(json.loads, trace.read_text().splitlines()))[1:]
+    new[-1]["version"] = version
+    trace.write_bytes(old + b"".join((json.dumps(r, ensure_ascii=False) + "\n").encode() for r in new))
+    build(stage, stage / "docs")
+    return version
 
 
 def preview(repo=None):
     slug, transcript, post, snapshots = recording()
+    source = source_digest(transcript, post, snapshots)
+    base = base_digest(repo, slug)
+    old = None
     require(not PREVIEW.is_symlink(), "Linked preview")
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         stage = Path(tmp) / "candidate"
@@ -120,10 +156,13 @@ def preview(repo=None):
             # Only already published posts participate in the existing index.
             docs = repo / "docs"
             list(files(docs))
-            require(not (docs / slug).exists(), "A new post needs a fresh destination")
+            if (docs / slug).exists():
+                old = (docs / slug / "trace.jsonl").read_bytes()
+                require(old == (repo / slug / "trace.jsonl").read_bytes(),
+                        "Published and private history differ")
             shutil.copytree(docs, stage / "docs")
             for item in docs.iterdir():
-                if item.is_dir() and (item / "trace.jsonl").exists():
+                if item.name != slug and item.is_dir() and (item / "trace.jsonl").exists():
                     destination(item.name)
                     existing = stage / item.name
                     existing.mkdir()
@@ -132,17 +171,35 @@ def preview(repo=None):
         shutil.copyfile(post, draft / "post.md")
         (draft / ".ledger").mkdir()
         shutil.copyfile(snapshots, draft / ".ledger/snapshots.jsonl")
-        version = publish(slug, stage, [transcript])
+        if repo is not None and (repo / slug).exists():
+            require(old is not None and (repo / slug / "post.md").read_bytes() ==
+                    (repo / "docs" / slug / "post.md").read_bytes(),
+                    "Existing private draft would be overwritten")
+        if old:
+            # Build the fresh span away from the previous immutable version pages.
+            previous = map(json.loads, old.splitlines())
+            offset = sum(1 if r.get("type") == "exchange" else len(r.get("ids", []))
+                         for r in previous)
+            publish(slug, stage, [transcript], out=Path(tmp) / "scratch", offset=offset)
+            version = append_revision(stage, slug, old)
+        else:
+            version = publish(slug, stage, [transcript])
         shutil.rmtree(draft / ".ledger")
         for item in list(stage.iterdir()):
             if item.name not in ("docs", slug):
+                # Only the index needs other posts. Preserve their served bytes exactly.
+                public = stage / "docs" / item.name
+                shutil.rmtree(public)
+                shutil.copytree(repo / "docs" / item.name, public)
                 shutil.rmtree(item)
         for candidate in files(stage):
             check_text(candidate.read_text())
         if PREVIEW.exists():
             shutil.rmtree(PREVIEW)
         stage.rename(PREVIEW)
-    return slug, version, digest(PREVIEW)
+    checksum = digest(PREVIEW)
+    (STATE / "review.json").write_text(json.dumps(dict(digest=checksum, source=source, base=base)))
+    return slug, version, checksum
 
 
 def show(repo=None):

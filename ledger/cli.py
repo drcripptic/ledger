@@ -128,6 +128,12 @@ def main():
     
     subparsers = parser.add_subparsers(dest="command", metavar="command")
     
+    from ledger.release import prepare
+    release = subparsers.add_parser("prepare", help="Copy an approved preview to a private PR branch")
+    release.add_argument("--repo", type=Path, required=True)
+    release.add_argument("--comment", type=int, required=True)
+    release.set_defaults(func=lambda args: prepare(args.repo, args.comment))
+
     from ledger.preview import show
     review = subparsers.add_parser("preview", help="Build a private Replay from a finished session")
     review.add_argument("--repo", type=Path, help="Private repository with existing published posts")
@@ -136,7 +142,13 @@ def main():
     from ledger.writer import write
     writer = subparsers.add_parser("write", help="Start a new private writing chat")
     writer.add_argument("slug")
-    writer.set_defaults(func=lambda args: write(args.slug))
+    writer.add_argument("--repo", type=Path, help="Include the existing public index in preview")
+
+    def write_and_preview(args):
+        write(args.slug)
+        show(args.repo)
+
+    writer.set_defaults(func=write_and_preview)
 
     # start subcommand
     start_parser = subparsers.add_parser("start", help="Start recording for a post")

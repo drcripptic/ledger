@@ -187,10 +187,10 @@ def _snapshots(copies, xs, ids, written, slug):
         out.append(rec)
     return out
 
-def import_claude_code(slug, transcripts, root="."):
+def import_claude_code(slug, transcripts, root=".", *, offset=0):
     root = Path(root)
     xs = _post_exchanges(slug, transcripts, root)
-    ids = [f"x{n}" for n in range(1, len(xs) + 1)]
+    ids = [f"x{n}" for n in range(offset + 1, offset + len(xs) + 1)]
     path = root / slug / "trace.jsonl"
     last, have, written_ids, published = 0, {}, set(), False
     if path.exists():
@@ -205,7 +205,7 @@ def import_claude_code(slug, transcripts, root="."):
     private = _private_ids(root / slug / "post.md")
     unknown = sorted(private - set(ids))
     if unknown:
-        span = f"x1 to {ids[-1]}" if ids else "it has no exchanges"
+        span = f"{ids[0]} to {ids[-1]}" if ids else "it has no exchanges"
         raise ValueError(f"private names {', '.join(unknown)}, which isn't in this post ({span})")
     late_marks = sorted(private & written_ids)
     if late_marks:
@@ -213,7 +213,7 @@ def import_claude_code(slug, transcripts, root="."):
         raise ValueError(f"private names {', '.join(late_marks)}, already written to {path}: {undo}, then import again")
     # full sequence of items
     items = []
-    for n, x in enumerate(xs, 1):
+    for n, x in enumerate(xs, offset + 1):
         xid = f"x{n}"
         if _words(x["prompt"], 2) == ["ledger", "private"] or xid in private:
             if items and items[-1]["kind"] == "withheld" and items[-1]["ids"][-1] == f"x{n-1}":

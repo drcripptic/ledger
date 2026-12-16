@@ -115,3 +115,35 @@ def test_new_recording_cannot_bypass_review_with_old_commands(recorded):
         run(*command, success=False)
     assert not Path('docs').exists()
     assert not Path('sample/trace.jsonl').exists()
+
+
+def test_unsafe_snapshot_cannot_hide_behind_a_private_gap(recorded):
+    copies = POST.parent / '.ledger/snapshots.jsonl'
+    with copies.open('a') as out:
+        for text in ("/home/other/notes", POST.read_text()):
+            print(json.dumps(dict(event="save", text=text, at="2026-01-01T00:00:06Z")), file=out)
+    run("preview", success=False)
+
+
+def test_ambiguous_private_mark_blocks_preview(recorded):
+    text = "---\ntitle: Draft\n  private: [x77]\n---\nA new draft"
+    POST.write_text(text)
+    copies = POST.parent / '.ledger/snapshots.jsonl'
+    copies.write_text(json.dumps(dict(event="save", text=text, at="2026-01-01T00:00:03Z"))+"\n")
+    run("preview", success=False)
+
+
+def test_sampled_drafts_have_readable_navigation(recorded):
+    run("preview")
+    page = PAGE.read_text()
+    assert ">Draft 1</a>" in page
+    assert "Blue" in page and "orange" in page
+
+
+def test_replay_marks_do_not_confuse_ai_with_writer(recorded):
+    run("preview")
+    page = PAGE.read_text()
+    assert "ins.ai { text-decoration:none;" in page
+    assert ".post span.writer::before" in page
+    assert "Writer addition" in page
+    assert "Exchange 1" in page

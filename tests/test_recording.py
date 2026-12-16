@@ -138,3 +138,21 @@ def test_watch_never_reads_link_target(tmp_path):
     (folder / 'post.md').symlink_to(__file__)
     with pytest.raises(ValueError, match='link'):
         watch('q', tmp_path, lambda: '', lambda _: pytest.fail(), lambda: False)
+
+
+def test_write_command_shows_preview(session, monkeypatch, capsys):
+    from ledger import cli, writer
+    from ledger.recording import transcript_path
+
+    def assistant(session_id, prompt, *, new):
+        text = "<draft>\nA sentence.\n</draft>" if prompt == "draft" else "OK"
+        turn(transcript_path(session_id), prompt, text)
+        return text
+
+    monkeypatch.setattr(writer, "ask", assistant)
+    inputs = iter(["draft", "ledger end"])
+    monkeypatch.setattr("builtins.input", lambda _: next(inputs))
+    monkeypatch.setattr(sys, "argv", ["ledger", "write", "sample"])
+    cli.main()
+    assert "Private preview:" in capsys.readouterr().out
+    assert Path(".ledger/preview/docs/sample/index.html").is_file()

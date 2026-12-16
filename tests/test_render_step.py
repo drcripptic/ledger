@@ -18,7 +18,7 @@ The exchange part, for an exchange step, one line each:
 - for each tool: <details class="tool"><summary>summary</summary><pre>detail</pre></details>.
 For any other step, one line, <p class="note">text</p>, where text is:
 - writer: "The writer's own editing."
-- mixed: "The writer's editing, split from the AI's by matching."
+- mixed: "A description of the additions in this draft."
 - withheld: "<n> exchanges withheld by the writer." ("1 exchange ..." for one), n being the
   number at the start of the step's label;
 - published: the label and a full stop ("Published v1.").
@@ -97,7 +97,7 @@ def test_notes_for_other_steps():
         assert lines[1] == '<div class="exchange">' and lines[3] == "</div>"
         return lines[2]
     assert note(Step("writer", "edit-1", "✎", None, [])) == '<p class="note">The writer&#x27;s own editing.</p>'
-    assert note(Step("mixed", "edit-2", "✎", None, [])) == '<p class="note">The writer&#x27;s editing, split from the AI&#x27;s by matching.</p>'
+    assert note(Step("mixed", "edit-2", "✎", None, [])) == '<p class="note">Saved draft.</p>'
     assert note(Step("withheld", "withheld-1", "2 withheld", None, [])) == '<p class="note">2 exchanges withheld by the writer.</p>'
     assert note(Step("withheld", "withheld-2", "1 withheld", None, [])) == '<p class="note">1 exchange withheld by the writer.</p>'
     assert note(Step("published", "v1", "Published v1", None, [])) == '<p class="note">Published v1.</p>'
