@@ -96,3 +96,24 @@ def test_dead_watcher(session):
         time.sleep(.01)
     assert 'watcher' in run('end', success=False)
     assert not Path('.ledger/completed').exists()
+
+
+def test_writer_supplies_markers_and_saves_draft(session, monkeypatch):
+    from ledger import writer
+    from ledger.recording import transcript_path
+    prompts = []
+
+    def assistant(session_id, prompt, *, new):
+        prompts.append(prompt)
+        assert new == (len(prompts) == 1)
+        text = "Here is the draft.\n<draft>\nA sentence.\n</draft>" if prompt == "draft" else "OK"
+        turn(transcript_path(session_id), prompt, text)
+        return text
+
+    monkeypatch.setattr(writer, 'ask', assistant)
+    monkeypatch.setattr('builtins.input', lambda _: next(inputs))
+    inputs = iter(['draft', 'ledger end'])
+    writer.write('sample')
+    assert prompts == ['ledger start sample', 'draft', 'ledger end']
+    assert Path('sample/post.md').read_text() == 'A sentence.\n'
+    assert Path('.ledger/completed').exists()
