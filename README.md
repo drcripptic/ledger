@@ -6,13 +6,13 @@
 
 ## Writing with a private preview
 
-Install the package with Python 3.10 or newer on macOS or Linux. The writing adapter uses Claude Code with restricted mode and no tools. Other providers need an adapter for session IDs, prompts and transcripts.
+In a configured Paseo writing workspace, send `/ledger-start` in the agent chat you are using. Wait for “Recording.” Discuss and revise the draft there. You can also edit the Markdown file by hand. Send `/ledger-end` in the same chat for a private Replay link. Opening a chat starts nothing. Ending a recording never releases the post.
 
-Open a fresh, empty private directory outside any checkout and run `ledger write summer-rain`. The launcher supplies the opening marker and selects the post file. Type a prompt, then press Return. Ask for a complete draft when ready. The chat shows the draft, saves the text between the draft tags and confirms each save. Conversation without a draft leaves the file alone. Use one line per prompt. You can edit the file directly between turns. The AI sees the conversation only, so include your edits in your next prompt if you want it to use them.
+For setup, install the package with Python 3.10 or newer on macOS or Linux. From the source tree, run `python3 integrations/paseo/install.py /path/to/writing /path/to/bin/ledger summer-rain` once in preparation for a new post. Choose an empty private folder outside any checkout. This installs workspace commands for Codex, Claude Code and OpenCode. The recorder requires the local Paseo timeline schema, agent identity and structured file operations. Codex has been rehearsed with synthetic messages. Other providers still need a live compatibility check. Stay with the same model. Use text prompts and limit file tools to the post. Other tools or missing history can prevent preview.
 
 To withhold an exchange, begin its prompt with `ledger private`. You can also mark exchanges in the post's front matter before ending, for example `private: [x2]`. A withheld exchange leaves a visible gap. Text retained in the draft or repeated later can still be visible. Review the whole history.
 
-Type `ledger end` to finish and see a private Replay link. Keep the working directory private, including its hidden recorder files. Sampling every two seconds can combine rapid saves. Authorship is estimated by matching runs of at least six words. An interrupted recording must be kept for recovery. Never reuse a failed folder for another post.
+Keep the working directory private, including its hidden recorder files. Sampling every two seconds can combine rapid saves. Authorship is estimated by matching runs of at least six words. An interrupted recording must be kept for recovery. Never reuse a failed folder for another post.
 
 ## Preparing a private release branch
 

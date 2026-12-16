@@ -22,10 +22,14 @@ def timeline(monkeypatch, tmp_path):
     agent = str(uuid4())
     monkeypatch.setenv("PASEO_AGENT_ID", agent)
     monkeypatch.setenv("PASEO_AGENT_CWD", str(folder))
-    monkeypatch.setattr(chat, "identity", lambda: (agent, 'example', 'model-a'))
+    meta = home / "agents" / str(folder).strip("/").replace("/", "-")
+    meta.mkdir(parents=True)
+    (meta / (agent + ".json")).write_text(json.dumps(dict(
+        id=agent, cwd=str(folder), provider="example", config={"model": "model-a"})))
     db = sqlite3.connect(home / 'paseo.db')
     db.executescript("""
         CREATE TABLE timeline_scopes(id, agent_id, subagent_id, epoch, min_seq, retirement_count);
+        CREATE TABLE timeline_text(scope_id, seq_start, seq, text_json);
         CREATE TABLE timeline_rows(scope_id, seq_start, seq_end, item_type, retired_by, row);
     """)
     db.execute("INSERT INTO timeline_scopes VALUES(1,?,NULL,'first',0,0)", (agent,))
@@ -35,6 +39,11 @@ def timeline(monkeypatch, tmp_path):
     def emit(kind, text="", scope=1, **fields):
         nonlocal counter
         counter += 1
+        if kind == "assistant_message":
+            for i, fragment in enumerate((text[:2], text[2:])):
+                db.execute("INSERT INTO timeline_text VALUES(1,?,?,?)",
+                           (counter, i, json.dumps(fragment)))
+            text = ""
         row = dict(timestamp=f"2026-01-01T00:00:{counter:02d}.000Z",
                    provider="example", item=dict(type=kind, text=text, **fields))
         db.execute("INSERT INTO timeline_rows VALUES(?,?,?,?,NULL,?)",
@@ -76,6 +85,7 @@ def test_chat_stays_in_one_agent_and_preserves_hand_edit(timeline):
     rows = list(map(json.loads, text.splitlines()))
     assert rows[1]['source'] == 'paseo-example'
     assert rows[1]['model'] == 'model-a'
+    assert rows[1]['reply'] == draft
     assert rows[1]['prompt'] == 'Draft a sentence.'
     assert rows[1]['tools'][0]['name'] == 'Write'
     assert [row['text'] for row in rows if row.get('type')=='snapshot'] == [draft, post.read_text()]
@@ -106,4 +116,22 @@ def test_reject_mixed_history(timeline, case, monkeypatch):
     with pytest.raises(ValueError):
         chat.finish()
     assert not recording.DONE.exists()
+    assert not PREVIEW.exists()
+
+
+@pytest.mark.parametrize("text", ["/ledger-start", "$ledger-start",
+                                  "[$ledger-start](/path/ledger-start/SKILL.md)"])
+def test_explicit_marker(text):
+    assert chat.marker(text, "start")
+    assert not chat.marker(text, "end")
+    assert not chat.marker(text + " some prose", "start")
+    assert not chat.marker("ledger start", "start")
+
+
+def test_empty_end_stops_watcher(timeline):
+    chat.begin('example')
+    timeline('user_message', '$ledger-end')
+    with pytest.raises(ValueError, match="stopped"):
+        chat.finish()
+    assert not recording.running()
     assert not PREVIEW.exists()

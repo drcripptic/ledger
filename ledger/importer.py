@@ -187,7 +187,7 @@ def _snapshots(copies, xs, ids, written, slug):
         out.append(rec)
     return out
 
-def import_claude_code(slug, transcripts, root=".", *, offset=0):
+def import_claude_code(slug, transcripts, root=".", *, offset=0, source="claude-code"):
     root = Path(root)
     xs = _post_exchanges(slug, transcripts, root)
     ids = [f"x{n}" for n in range(offset + 1, offset + len(xs) + 1)]
@@ -253,7 +253,7 @@ def import_claude_code(slug, transcripts, root=".", *, offset=0):
         if it["kind"] == "withheld":
             late.append({"type": "withheld", "at": x["at"], "count": len(new_ids), "ids": new_ids})
         else:
-            late.append({"type": "exchange", "id": new_ids[0], "at": x["at"], "source": "claude-code", "model": x["model"],
+            late.append({"type": "exchange", "id": new_ids[0], "at": x["at"], "source": source, "model": x["model"],
                          "prompt": _tilde(x["prompt"]), "reply": _tilde(x["reply"]), "tools": [_tool(t) for t in x["tools"]]})
         late += snaps
     records = [{k: v for k, v in r.items() if not k.startswith("_")} for r in early + late]

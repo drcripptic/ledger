@@ -139,6 +139,19 @@ def main():
     review.add_argument("--repo", type=Path, help="Private repository with existing published posts")
     review.set_defaults(func=lambda args: show(args.repo))
 
+    from ledger import chat
+    begin = subparsers.add_parser("chat-start", help="Record the current chat")
+    begin.add_argument("slug")
+    begin.set_defaults(func=lambda args: chat.begin(args.slug))
+    finish = subparsers.add_parser("chat-end", help="End the current recording and preview")
+    finish.add_argument("--repo", type=Path)
+
+    def end_and_preview(args):
+        chat.finish()
+        show(args.repo)
+
+    finish.set_defaults(func=end_and_preview)
+
     from ledger.writer import write
     writer = subparsers.add_parser("write", help="Start a new private writing chat")
     writer.add_argument("slug")

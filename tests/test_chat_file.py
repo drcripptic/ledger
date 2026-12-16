@@ -9,6 +9,8 @@ POST = Path("example/post.md")
 @pytest.mark.parametrize("kind,extra", [
     ("read", {"content": "Draft", "offset": 1, "limit": 20}),
     ("write", {"content": "Draft"}),
+    ("edit", {"newString": "Draft"}),
+    ("edit", {"unifiedDiff": "diff"}),
     ("edit", {"oldString": "one", "newString": "two", "unifiedDiff": "diff"}),
 ])
 def test_keep_payload_normalize_path(kind, extra):
