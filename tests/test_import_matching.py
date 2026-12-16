@@ -174,3 +174,10 @@ def test_a_folded_mixed_copy_has_ranges(tmp_path):
     save(tmp_path, [saved(1, 30, "Shown."), saved(2, 30, "Shown. Secret draft."), saved(2, 40, "Shown. Final.")])
     import_claude_code("a-post", [t], tmp_path)
     assert snaps(tmp_path)[1] == {"type": "snapshot", "by": "mixed", "after": "x2", "text": "Shown. Final.", "ai": []}
+
+
+def test_crossing_range_keeps_visible_ai_text():
+    text = "---\ntitle: Draft\n---\n\nSeven words written by a writing assistant."
+    page = render(text, [{"type": "snapshot", "by": "mixed", "text": text,
+                          "after": None, "ai": [[4, len(text)]]}])
+    assert '<ins class="ai">Seven words written by a writing assistant.</ins>' in page
