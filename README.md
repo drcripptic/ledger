@@ -16,10 +16,12 @@ Keep the working directory private, including its hidden recorder files. Samplin
 
 ## Publishing
 
-Publishing takes one action from the writer: after reviewing the private preview, the writer says to publish it, in one chat message or with one click. Nothing else is asked of the writer for each post.
+Publishing takes one action from the writer: after reviewing the private preview, the writer sends `/ledger-publish` in the writing chat. Nothing else is asked of the writer for each post.
+
+To set it up, give the installer a separate clone of the private posts repo and the command that merges a PR: `python3 integrations/paseo/install.py /path/to/writing /path/to/bin/ledger summer-rain --release /path/to/clone --merge gh pr merge --merge {pr} --repo {repo}`. Make the clone sparse with only `/docs/` (`git clone --sparse URL clone`, then `git -C clone sparse-checkout set --no-cone /docs/`), so nothing else in the repo is on disk where the writing chat runs. `/ledger-publish` runs `ledger release`, which does steps 3 and 4 below on a `publish/<slug>-v<n>` branch and prints the post's address. With a release clone set up, `/ledger-end` and `/ledger-preview` build the preview against it, so the preview includes the existing site.
 
 1. The preview is built from the writing folder (`/ledger-end` or `/ledger-preview`; `ledger preview --repo /path/to/private-checkout` includes the existing site). The writer reviews the post and its whole history in it.
-2. The writer says to publish.
+2. The writer sends `/ledger-publish`.
 3. On a clean branch off main in the private checkout, `ledger prepare --repo /path/to/private-checkout` copies exactly the reviewed bytes. It refuses if the recording, the preview or the published files changed since the preview, if a release path falls outside `docs/` and the post's folder, or if an earlier version or another post would change. It never commits, pushes, merges or changes Pages.
 4. Commit, open the PR, match each changed file to the preview, and merge. GitHub Pages serves only main's `docs/` folder; turning it on is a one-time setting. Check the served index, post, Replay and trace after release. A revert can't recall copies already downloaded.
 

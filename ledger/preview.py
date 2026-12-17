@@ -11,6 +11,8 @@ from ledger.publish import Refused, publish, scan
 from ledger.site import build
 from ledger.recording import DONE, STATE, validate_markers
 
+CONFIG = Path(".ledger-release.json")
+
 PREVIEW = STATE / "preview"
 METADATA = {
     "session-owner", "queue-operation", "data-flow-records", "atis-latch",
@@ -175,6 +177,10 @@ def preview(repo=None):
     info = json.loads((STATE / "session").read_text())
     provider = info.get("chat", {}).get("provider")
     origin = "paseo-" + provider if provider else "claude-code"
+    if repo is None and CONFIG.exists():
+        from ledger.publishing import sync, config
+        sync(config()["repo"])
+        repo = Path(config()["repo"])
     base = base_digest(repo, slug)
     old = None
     require(not PREVIEW.is_symlink(), "Linked preview")

@@ -133,6 +133,10 @@ def main():
     release.add_argument("--repo", type=Path, required=True)
     release.set_defaults(func=lambda args: prepare(args.repo))
 
+    from ledger.publishing import release as publish_release
+    publish_cmd = subparsers.add_parser("release", help="Publish the reviewed preview")
+    publish_cmd.set_defaults(func=lambda args: publish_release())
+
     from ledger.preview import show
     review = subparsers.add_parser("preview", help="Build a private Replay from a finished session")
     review.add_argument("--repo", type=Path, help="Private repository with existing published posts")
