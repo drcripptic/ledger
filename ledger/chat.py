@@ -134,6 +134,11 @@ def normalize(rows, info):
             # The start command's own invocation and acknowledgement precede the writing.
             continue
         elif kind == "assistant_message":
+            # A reply may link the draft by its local path: point the link at the post instead.
+            # The words are unchanged; any other local path is still refused below.
+            local = str(destination(slug).absolute())
+            item["text"] = item["text"].replace("file://" + local, str(destination(slug)))
+            item["text"] = item["text"].replace(local, str(destination(slug)))
             check_text(item["text"])
             add("assistant", [dict(type="text", text=item["text"])])
             answered |= bool(item["text"].strip())

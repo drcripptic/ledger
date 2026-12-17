@@ -224,3 +224,29 @@ def test_second_end_refuses_an_edit_after_stopping(timeline, monkeypatch):
     with pytest.raises(ValueError):
         chat.finish()
     assert not recording.DONE.exists()
+
+
+@pytest.mark.parametrize('link', ['file://{}', '{}'])
+def test_reply_link_to_draft_becomes_relative(timeline, link):
+    """A reply linking the draft by its local path keeps its words; only the link target changes."""
+    chat.begin('example')
+    timeline('user_message', 'Draft a sentence.')
+    post = write_draft(timeline)
+    timeline('assistant_message', 'See [example/post.md](' + link.format(post.absolute()) + ').')
+    timeline('user_message', '/ledger-end')
+    chat.finish()
+    preview()
+    text = (PREVIEW / 'example/trace.jsonl').read_text()
+    assert 'See [example/post.md](example/post.md).' in text
+    assert str(Path.cwd()) not in text
+
+
+def test_reply_with_other_local_path_still_refused(timeline):
+    chat.begin('example')
+    timeline('user_message', 'Draft a sentence.')
+    post = write_draft(timeline)
+    timeline('assistant_message', 'See file:///Users/someone/notes/other.md')
+    timeline('user_message', '/ledger-end')
+    with pytest.raises(ValueError):
+        chat.finish()
+    assert not recording.DONE.exists()
