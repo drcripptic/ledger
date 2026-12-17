@@ -368,6 +368,35 @@ ins.earlier.ai { opacity: 0.7; }
 ins.earlier.writer { opacity: 0.7; }
 .row { margin-bottom: 1em; }
 .move { margin-top: 1em; }
+body { color:#202a30; background:#f9f8f4; max-width:1120px; padding:4vw; margin:auto; font:17px/1.55 system-ui,sans-serif; }
+h1 { font: bold clamp(2rem,5vw,3.5rem)/1.1 Georgia,serif; margin:.6em 0; }
+body>p, time, .model { color:#53616b; font-size:.92rem; }
+.row, .move { display:flex; gap:.45em; flex-wrap:wrap; padding:.8em 0; clear:both; }
+a { color:#234fa5; background:white; border:1px solid #d5dadd; border-radius:6px; text-decoration:none; padding:.35em .8em; }
+a:hover, a:focus { background:#e5edff; }
+.step { scroll-margin-top:10em; }
+.step>div { box-sizing:border-box; padding:1.5em; overflow-wrap:anywhere; }
+.step>.exchange { background:#edf0ef; border-radius:10px; }
+.post { white-space:pre-wrap; font:1.28rem/1.65 Georgia,serif; }
+.prompt { font-weight:600; margin:1em 0; }
+.reply, .prompt, pre { white-space:pre-wrap; }
+details { margin-top:1em; }
+summary { cursor:pointer; }
+.ai { color:#184fbd; }
+.writer { color:#a74405; }
+.post span.writer::before { content:"✎ "; }
+ins.ai { text-decoration:none; background:#deebff; }
+ins.writer { background:#ffe8d3; }
+.post:empty::before { content:"No saved draft yet. Choose Next to see the first draft."; color:#53616b; }
+.step:not(.exchange)>.exchange { background:transparent; color:#53616b; }
+body>p { font-size:1rem; max-width:74ch; }
+.model::before { content:"Model · "; }
+.prompt::before { content:"Prompt"; display:block; font-weight:400; color:#53616b; }
+.reply::before { content:"Reply"; display:block; font-weight:600; }
+@media (min-width:760px) {
+  .step>.exchange { float:left; width:44%; }
+  .post { margin-left:46%; }
+}
 </style>"""
 
     recs = records[1:] if records and "ledger_trace" in records[0] else records
@@ -383,11 +412,13 @@ ins.earlier.writer { opacity: 0.7; }
                     fm_len = len(fm)
                     adjusted = []
                     for start, end in r["ai"]:
+                        # Drop ranges entirely within the front matter
+                        if end <= fm_len:
+                            continue
                         # Shift range past the front matter
-                        new_start = max(start - fm_len, 0)
+                        new_start = max(start, fm_len) - fm_len
                         new_end = end - fm_len
-                        # Drop ranges entirely within the front matter (start < fm_len)
-                        if start >= fm_len and new_end > 0:
+                        if new_end > 0:
                             adjusted.append([new_start, new_end])
                     r["ai"] = adjusted
         stripped.append(r)
@@ -407,9 +438,14 @@ ins.earlier.writer { opacity: 0.7; }
         formatted_date = f"{day} {months[month_num - 1]} {year}"
         revised_note = f'<p class="revised">Revised {revision_count} {time_word}, last on {formatted_date}.</p>'
 
+    sampled = any(step.kind == "mixed" for step in step_list)
     nav_links = []
     for step in step_list:
         label_esc = html.escape(step.label)
+        if step.kind == "mixed":
+            label_esc = "Draft " + step.id.removeprefix("edit-")
+        if sampled and step.kind == "exchange":
+            label_esc = "Exchange " + html.escape(step.id.removeprefix("x"))
         nav_links.append(f'<a href="#{step.id}">{label_esc}</a>')
     nav_row = '<nav class="row">' + " ".join(nav_links) + '</nav>'
 
@@ -425,11 +461,22 @@ ins.earlier.writer { opacity: 0.7; }
         section_lines.append(step_html)
 
     sections = "\n".join(section_lines)
+    if sampled:
+        active = ", ".join(
+            f'body:has(#{step.id}:target) .row a[href="#{step.id}"]'
+            for step in step_list if step.id.replace("-", "").isalnum()
+        )
+        styles = styles.replace("</style>", active + ', body:not(:has(:target)) .row a:last-child '
+                                '{ color:white; background:#234fa5; }\n</style>')
 
     escaped_title = html.escape(title)
 
     header_after = "" if not revised_note else revised_note + "\n"
 
+    if any(r.get("by") == "mixed" for r in recs):
+        header_after += ('<p>Authorship is estimated. Blue marks AI text and orange underlining marks writer edits. '
+                         'Matches of six or more words count as AI text. '
+                         'Short or repeated phrases can be misattributed.</p>')
     page = f'''<!doctype html>
 <html lang="en">
 <head>
@@ -462,6 +509,8 @@ def render_step(step: Step) -> str:
         exchange = step.exchange
         if exchange["model"] is not None:
             lines.append(f'<div class="model">{esc(exchange["model"])}</div>')
+        if exchange.get("at"):
+            lines.append(f'<time>{esc(exchange["at"])}</time>')
         lines.append(f'<div class="prompt">{esc(exchange["prompt"])}</div>')
         lines.append(f'<div class="reply">{esc(exchange["reply"])}</div>')
 
@@ -473,7 +522,15 @@ def render_step(step: Step) -> str:
         if step.kind == "writer":
             text = "The writer&#x27;s own editing."
         elif step.kind == "mixed":
-            text = "The writer&#x27;s editing, split from the AI&#x27;s by matching."
+            added = {run.by for run in step.runs if run.state == "added" and run.text.strip()}
+            if added == {"ai"}:
+                text = "This draft adds text matching the AI reply."
+            elif added == {"writer"}:
+                text = "Writer addition. The new words did not match the AI reply."
+            elif added:
+                text = "Writer additions and text matching the AI reply appear together."
+            else:
+                text = "Saved draft."
         elif step.kind == "withheld":
             n = int(step.label.split()[0])
             suffix = "exchange" if n == 1 else "exchanges"
