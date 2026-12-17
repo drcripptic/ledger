@@ -6,7 +6,7 @@ import re
 import shlex
 
 
-def install(root, binary, slug, release=None, merge=None):
+def install(root, binary, slug, release=None, merge=None, gh=None):
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug) or len(slug) > 64 or slug in ("docs", "index"):
         raise ValueError("Invalid post slug")
     if not binary.is_file() or not root.is_dir():
@@ -30,8 +30,10 @@ def install(root, binary, slug, release=None, merge=None):
             writes[cmd_path] = body
         opencode_path = root / ".opencode" / "commands" / "ledger-publish.md"
         writes[opencode_path] = body
-        config_path = root / ".ledger-release.json"
         config_data = {"repo": str(release.resolve()), "merge": merge}
+        if gh is not None:
+            config_data["gh"] = gh
+        config_path = root / ".ledger-release.json"
         if config_path.exists():
             existing = json.loads(config_path.read_text())
             if existing != config_data:
@@ -55,5 +57,6 @@ if __name__ == "__main__":
     parser.add_argument("slug")
     parser.add_argument("--release", type=Path, default=None)
     parser.add_argument("--merge", nargs="*", default=[])
+    parser.add_argument("--gh", default=None)
     args = parser.parse_args()
-    install(args.folder, args.binary, args.slug, release=args.release, merge=args.merge or None)
+    install(args.folder, args.binary, args.slug, release=args.release, merge=args.merge or None, gh=args.gh)

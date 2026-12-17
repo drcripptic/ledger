@@ -171,6 +171,9 @@ def test_merge_is_confirmed_on_github(clone, capsys, bad):
     with pytest.raises(ValueError):
         release()
     assert "github.io" not in capsys.readouterr().out
+    if bad != "state":
+        # A wrong head or a stray file is caught before the merge, so nothing is published.
+        assert not clone["record"].exists()
 
 
 def test_configured_gh_is_used(clone):
