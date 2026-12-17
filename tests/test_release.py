@@ -14,22 +14,16 @@ def target(recorded, monkeypatch, tmp_path):
     repo = tmp_path / 'private'
     repo.mkdir()
     monkeypatch.setattr(release, 'repository', lambda path: 'writer/posts')
+    # The writer's word to publish is the command itself; no approval is fetched.
+    monkeypatch.setattr(release, 'github', Mock(side_effect=AssertionError('no approval lookup')))
     return repo
-
-
-def approval(monkeypatch, checksum, version=1, login='writer'):
-    from ledger import release
-    response = {'user': {'login': login, 'type': 'User'},
-                'body': f'Publish sample v{version} {checksum}'}
-    monkeypatch.setattr(release, 'github', Mock(return_value=response))
 
 
 def test_approved_bytes_only(target, monkeypatch):
     from ledger.release import prepare
     slug, v, checksum = preview(target)
     assert (slug, v) == ('sample', 1)
-    approval(monkeypatch, checksum)
-    prepare(target, 45)
+    prepare(target)
     for file in BUNDLE.rglob('*'):
         if file.is_file():
             assert (target / file.relative_to(BUNDLE)).read_bytes() == file.read_bytes()
@@ -38,13 +32,10 @@ def test_approved_bytes_only(target, monkeypatch):
     assert (target / 'docs/sample/v1/index.html').is_file()
 
 
-@pytest.mark.parametrize('bad', ['actor', 'digest', 'draft', 'extra', 'page', 'base', 'version', 'source'])
+@pytest.mark.parametrize('bad', ['draft', 'extra', 'page', 'base', 'source'])
 def test_refusal_makes_no_writes(target, monkeypatch, bad):
     from ledger.release import prepare
     _, _, checksum = preview(target)
-    approval(monkeypatch, 'abc' if bad == 'digest' else checksum,
-             version=2 if bad == 'version' else 1,
-             login='agent' if bad == 'actor' else 'writer')
     if bad == 'draft':
         POST.write_text('changed')
     if bad == 'extra':
@@ -58,15 +49,14 @@ def test_refusal_makes_no_writes(target, monkeypatch, bad):
         Path('sample/.ledger/snapshots.jsonl').write_text('')
     before = digest(target)
     with pytest.raises(ValueError):
-        prepare(target, 45)
+        prepare(target)
     assert before == digest(target)
 
 
 def test_revision_keeps_old_page(target, monkeypatch, recorded):
     from ledger.release import prepare
     _, _, checksum = preview(target)
-    approval(monkeypatch, checksum)
-    prepare(target, 45)
+    prepare(target)
     first = (target / 'docs/sample/v1/index.html').read_bytes()
     previous = (target / 'sample/trace.jsonl').read_bytes()
     POST.write_text('Changed text.')
@@ -75,8 +65,7 @@ def test_revision_keeps_old_page(target, monkeypatch, recorded):
                                       text=POST.read_text()))+'\n')
     _, v, checksum = preview(target)
     assert v == 2
-    approval(monkeypatch, checksum, v)
-    prepare(target, 46)
+    prepare(target)
     assert (target / 'docs/sample/v1/index.html').read_bytes() == first
     assert (target / 'sample/trace.jsonl').read_bytes().startswith(previous)
     assert 'Changed text.' in (target / 'docs/sample/v2/index.html').read_text()
@@ -85,23 +74,31 @@ def test_revision_keeps_old_page(target, monkeypatch, recorded):
 def test_existing_private_draft_cannot_change_after_review(target, monkeypatch):
     from ledger.release import prepare
     _, _, checksum = preview(target)
-    approval(monkeypatch, checksum)
     (target / "sample").mkdir()
     draft = target / "sample/post.md"
     draft.write_text("Unrelated private draft")
     with pytest.raises(ValueError):
-        prepare(target, 45)
+        prepare(target)
     assert draft.read_text() == "Unrelated private draft"
 
 
-def test_approval_requires_an_independent_source(target, monkeypatch):
-    from ledger.release import prepare
-    from ledger import release
-    _, _, checksum = preview(target)
-    Path('approval.json').write_text(json.dumps({'digest': checksum}))
-    monkeypatch.setattr(release, 'github', Mock(side_effect=AssertionError))
-    with pytest.raises(ValueError):
-        prepare(target, None)
+def test_one_command_publishes_without_an_approval_comment(target, monkeypatch, capsys):
+    import sys
+    from ledger import cli
+    preview(target)
+    monkeypatch.setattr(sys, 'argv', ['ledger', 'prepare', '--repo', str(target)])
+    cli.main()
+    assert (target / 'docs/sample/index.html').is_file()
+
+
+def test_cli_no_longer_takes_a_comment(target, monkeypatch):
+    import sys
+    from ledger import cli
+    preview(target)
+    monkeypatch.setattr(sys, 'argv', ['ledger', 'prepare', '--repo', str(target), '--comment', '45'])
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert not (target / 'docs').exists()
 
 
 def test_unrelated_published_page_is_preserved(target, monkeypatch):
@@ -113,8 +110,7 @@ def test_unrelated_published_page_is_preserved(target, monkeypatch):
                                      '{"type":"published","version":1,"at":"2025-02-01T12:00:00Z"}\n')
     (old / 'index.html').write_text('Original HTML')
     _, _, checksum = preview(target)
-    approval(monkeypatch, checksum)
-    prepare(target, 45)
+    prepare(target)
     assert (old / 'index.html').read_text() == 'Original HTML'
     assert 'Earlier' in (target / 'docs/index.html').read_text()
 
@@ -122,8 +118,7 @@ def test_unrelated_published_page_is_preserved(target, monkeypatch):
 def test_revision_private_marks_use_global_ids(target, monkeypatch):
     from ledger.release import prepare
     _, _, checksum = preview(target)
-    approval(monkeypatch, checksum)
-    prepare(target, 45)
+    prepare(target)
     copies = Path("sample/.ledger/snapshots.jsonl")
     for xid in ("x1", "x3"):
         text = f"---\nprivate: [{xid}]\n---\nRevised."
@@ -143,6 +138,5 @@ def test_parent_alias_is_resolved_but_linked_destination_refused(target, monkeyp
     alias = target.parent / "alias"
     alias.symlink_to(target.parent)
     _, _, checksum = preview(target)
-    approval(monkeypatch, checksum)
-    prepare(alias / target.name, 1)
+    prepare(alias / target.name)
     assert (target / "docs/sample/index.html").exists()

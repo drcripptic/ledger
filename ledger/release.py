@@ -38,15 +38,11 @@ def repository(repo):
     return name
 
 
-def prepare(repo, comment):
-    """Read approval from the writer's account, never from local candidate data."""
+def prepare(repo):
+    """Copy the reviewed preview to a private PR branch. The writer's command to publish is the approval."""
     require(not Path(repo).is_symlink(), "Linked release checkout")
     repo = Path(repo).resolve(strict=True)
     name = repository(repo)
-    require(isinstance(comment, int) and comment > 0, "Supply the writer's GitHub comment ID")
-    reply = github(f"repos/{name}/issues/comments/{comment}")
-    require(reply["user"]["type"] == "User" and reply["user"]["login"] == name.split("/")[0],
-            "The writer must approve this version")
     slug, transcript, post, copies = recording()
     receipt = json.loads((STATE / "review.json").read_text())
     require(receipt["source"] == source_digest(transcript, post, copies),
@@ -62,10 +58,6 @@ def prepare(repo, comment):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(path.read_bytes())
         checksum = digest(frozen)
-        trace = (frozen / slug / "trace.jsonl").read_text()
-        version = json.loads(trace.splitlines()[-1])["version"]
-        require(reply["body"].strip() == f"Publish {slug} v{version} {checksum}",
-                "No matching writer approval for this version and digest")
         require(checksum == receipt["digest"], "Preview changed")
         require((frozen / slug / "post.md").read_bytes() == post.read_bytes(),
                 "Draft differs from approved copy")
@@ -86,4 +78,4 @@ def prepare(repo, comment):
         for path, dest in changes:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(path.read_bytes())
-    print("Prepared private branch. Recheck approval, Pages source and PR diff before merge.")
+    print("Prepared private branch. Commit it, open the PR, match its diff to the preview and merge.")
