@@ -1,4 +1,4 @@
-"""The writing chat's commands: /ledger-start, /ledger-end and /ledger-preview.
+"""The writing chat's commands: /ledger-start, /ledger-end, /ledger-preview and /ledger-publish.
 
 integrations/paseo/install.py installs each command for every supported provider in the writing
 folder. /ledger-preview rebuilds the private preview from the finished recording, so a writer
@@ -65,3 +65,32 @@ def test_refuses_to_overwrite_a_changed_command(folder):
     path.write_text("changed")
     with pytest.raises(ValueError):
         paseo.install(root, binary, "a-post")
+
+
+def test_publish_command_only_with_a_release_clone(folder, tmp_path):
+    root, binary = folder
+    paseo.install(root, binary, "a-post")
+    assert not bodies(root, "ledger-publish")
+    assert not (root / ".ledger-release.json").exists()
+    clone = tmp_path / "posts"
+    clone.mkdir()
+    merge = ["/bin/merge", "{repo}", "{pr}"]
+    paseo.install(root, binary, "a-post", release=clone, merge=merge)
+    found = bodies(root, "ledger-publish")
+    assert len(found) == 4 and len(set(found.values())) == 1
+    body = next(iter(found.values()))
+    assert f"{binary} release" in body
+    assert "@LEDGER@" not in body and "chat-end" not in body
+    import json
+    config = json.loads((root / ".ledger-release.json").read_text())
+    assert config == {"repo": str(clone.resolve()), "merge": merge}
+    # Installing again with the same settings changes nothing.
+    paseo.install(root, binary, "a-post", release=clone, merge=merge)
+
+
+def test_merge_command_must_name_the_pr(folder, tmp_path):
+    root, binary = folder
+    clone = tmp_path / "posts"
+    clone.mkdir()
+    with pytest.raises(ValueError):
+        paseo.install(root, binary, "a-post", release=clone, merge=["/bin/merge"])
