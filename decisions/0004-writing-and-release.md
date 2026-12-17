@@ -8,7 +8,7 @@ A working folder containing administrative files let an assistant read them duri
 
 ## Writing
 
-Start a fresh session in an empty, private folder outside either checkout. Select one new post and supply its relative destination. Preserve previous drafts where they are. A separate directory reduces accidental context but cannot guarantee isolation. Reject an unexpected read or ambiguous session instead of removing it from the account of what happened.
+Configure one new post in a private writing folder outside either checkout. In the existing agent chat the writer sends `/ledger-start`, drafts conversationally, optionally edits by hand and sends `/ledger-end`. The commands supply the destination. Only writing turns between the commands enter the recording. The chat can continue afterwards. Preserve previous drafts where they are. A separate directory reduces accidental context but cannot guarantee isolation. Reject an unexpected read or ambiguous session instead of removing it from the account of what happened.
 
 The start and end prompts still bound the conversation. The start command now binds a watcher to that session and post. Acknowledge only a successful start. Poll every two seconds, flush on end and keep a private copy of the completed conversation. Intermediate saves within a poll can coalesce. Preserve the originals for recovery. A missing marker, dead recorder or ambiguous transcript blocks preview.
 

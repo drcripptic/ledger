@@ -130,9 +130,14 @@ def start(slug, session):
     except ValueError:
         raise ValueError("Supply the writing session UUID with --session") from None
     validate_markers(path, slug, starting=True)
+    return start_worker(slug, session)
+
+
+def start_worker(slug, session, **metadata):
+    post = destination(slug)
     STATE.mkdir(mode=0o700)
     post.parent.mkdir(mode=0o700)
-    (STATE / "session").write_text(json.dumps(dict(slug=slug, session=session)))
+    (STATE / "session").write_text(json.dumps(dict(slug=slug, session=session, **metadata)))
     with (STATE / "watch.log").open("x") as log:
         child = subprocess.Popen([sys.executable, "-m", "ledger.recording"],
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=log,
@@ -152,18 +157,31 @@ def end():
     post = destination(info["slug"])
     if post.is_symlink() or post.parent.is_symlink() or not post.is_file():
         raise ValueError("No regular post to finish")
+    if "chat" in info:
+        raise ValueError("Use /ledger-end in the original chat")
     source = transcript_path(info["session"])
     data = validate_markers(source, info["slug"])
+    finish_worker(post)
+    if source.read_bytes() != data:
+        raise ValueError("Transcript changed while closing")
+    store_transcript(source.name, data)
+
+
+def finish_worker(post):
     STOP.touch(exist_ok=False)
     wait_for(lambda: not ACTIVE.exists())
-    if not (STATE / "flushed").exists() or source.read_bytes() != data:
+    if not (STATE / "flushed").exists():
         raise ValueError("Incomplete recording. Preserve the original for recovery.")
     copies = post.parent / ".ledger/snapshots.jsonl"
     if json.loads(copies.read_text().splitlines()[-1])["text"] != post.read_text():
         raise ValueError("Final edit was not recorded")
+
+
+
+def store_transcript(name, data):
     folder = STATE / "transcripts"
     folder.mkdir(mode=0o700)
-    (folder / source.name).write_bytes(data)
+    (folder / name).write_bytes(data)
     DONE.write_text(hashlib.sha256(data).hexdigest())
 
 

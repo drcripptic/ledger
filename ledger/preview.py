@@ -33,11 +33,27 @@ def check_text(text):
         raise Refused("Unexpected private content. Review the recording privately.")
 
 
-def inspect_session(data, post):
+def inspect_session(data, post, chat_info=None):
     """Check original inputs before the importer shortens any tool data."""
     pending = set()
-    for line in data.splitlines():
+    lines = data.splitlines()
+    if chat_info:
+        require(len(lines) >= 4, "Incomplete chat")
+    for index, line in enumerate(lines):
         row = json.loads(line)
+        if chat_info:
+            check_text(line.decode())
+            require(row["sessionId"] == chat_info["session"] and
+                    row["message"]["model"] == chat_info["chat"]["model"] and
+                    row["type"] in ("user", "assistant"), "Unexpected chat record")
+            if index in (0, len(lines) - 1):
+                marker = "ledger end" if index else "ledger start " + chat_info["slug"]
+                require(row["type"] == "user" and row["message"]["content"] == marker,
+                        "Missing chat marker")
+            elif row["type"] == "user":
+                text = row["message"]["content"]
+                require(isinstance(text, str) and text.split()[:2] not in
+                        (["ledger", "start"], ["ledger", "end"]), "Unexpected chat prompt")
         kind = row["type"]
         require(not any(row.get(k) for k in ("isMeta", "isSidechain", "isCompactSummary")),
                 "Unrelated session context")
@@ -63,6 +79,13 @@ def inspect_session(data, post):
                     pending.remove(block["tool_use_id"])
                 elif token == "tool_use":
                     args = block["input"]
+                    if chat_info:
+                        from ledger.chat_file import post_tool, RENAME
+                        names = {v: k for k, v in RENAME.items()}
+                        detail = {names.get(k, k): v for k, v in args.items() if k != "file_path"}
+                        detail.update(type=block["name"].lower(), filePath=args["file_path"])
+                        require(post_tool(detail, post) == (block["name"], args), "Invalid post tool")
+                        continue
                     require(block["name"] == "Read" and args == {"file_path": str(post)}
                             and block["id"] not in pending, "Unexpected tool or file access")
                     pending.add(block["id"])
@@ -98,9 +121,13 @@ def recording():
     path = folder / (info["session"] + ".jsonl")
     require(not folder.is_symlink() and
             list(folder.iterdir()) == [path], "Ambiguous session")
-    data = validate_markers(path, slug)
+    if "chat" in info:
+        require(not path.is_symlink(), "Linked chat history")
+        data = path.read_bytes()
+    else:
+        data = validate_markers(path, slug)
     require(DONE.read_text() == hashlib.sha256(data).hexdigest(), "Recording changed")
-    inspect_session(data, post)
+    inspect_session(data, post, info if "chat" in info else None)
     snapshots = post.parent / ".ledger/snapshots.jsonl"
     require(not any(p.is_symlink() for p in (post.parent, post, snapshots.parent, snapshots)),
             "Linked recording")
@@ -145,6 +172,9 @@ def append_revision(stage, slug, old):
 def preview(repo=None):
     slug, transcript, post, snapshots = recording()
     source = source_digest(transcript, post, snapshots)
+    info = json.loads((STATE / "session").read_text())
+    provider = info.get("chat", {}).get("provider")
+    origin = "paseo-" + provider if provider else "claude-code"
     base = base_digest(repo, slug)
     old = None
     require(not PREVIEW.is_symlink(), "Linked preview")
@@ -180,10 +210,10 @@ def preview(repo=None):
             previous = map(json.loads, old.splitlines())
             offset = sum(1 if r.get("type") == "exchange" else len(r.get("ids", []))
                          for r in previous)
-            publish(slug, stage, [transcript], out=Path(tmp) / "scratch", offset=offset)
+            publish(slug, stage, [transcript], out=Path(tmp) / "scratch", offset=offset, source=origin)
             version = append_revision(stage, slug, old)
         else:
-            version = publish(slug, stage, [transcript])
+            version = publish(slug, stage, [transcript], source=origin)
         shutil.rmtree(draft / ".ledger")
         for item in list(stage.iterdir()):
             if item.name not in ("docs", slug):
