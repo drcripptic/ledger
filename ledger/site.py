@@ -104,6 +104,7 @@ class Step:
     label: str
     exchange: dict | None
     runs: list[Run]
+    saves: int = 1
 
 
 def _settle(runs: list[Run]) -> list[Run]:
@@ -215,6 +216,109 @@ def steps(records: list[dict]) -> list[Step]:
                          f"{withheld_count_val} withheld", None, withheld_post))
 
     return result
+
+
+def _token_authors(runs: list[Run]) -> tuple[list[str], list[str]]:
+    """Tokens of the runs' text, each with the author of its first character."""
+    text = "".join(r.text for r in runs)
+    chars: list[str] = []
+    for run in runs:
+        chars.extend([run.by] * len(run.text))
+    tokens = _tokenize(text)
+    authors, pos = [], 0
+    for token in tokens:
+        authors.append(chars[pos])
+        pos += len(token)
+    return tokens, authors
+
+
+def _join(result: list[Run]) -> list[Run]:
+    joined: list[Run] = []
+    for run in result:
+        if joined and run.by == joined[-1].by and run.state == joined[-1].state:
+            joined[-1] = Run(joined[-1].text + run.text, run.by, run.state)
+        else:
+            joined.append(run)
+    return joined
+
+
+def _between(before: list[Run], after: list[Run]) -> list[Run]:
+    """The change from one settled post to another, keeping each word's author from both."""
+    old, old_by = _token_authors(before)
+    new, new_by = _token_authors(after)
+    matcher = SequenceMatcher(None, [_word(t) for t in old], [_word(t) for t in new], autojunk=False)
+    result: list[Run] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            result += [Run(new[k], new_by[k], "kept") for k in range(j1, j2)]
+            continue
+        result += [Run(old[k], old_by[k], "removed") for k in range(i1, i2)]
+        result += [Run(new[k], new_by[k], "added") for k in range(j1, j2)]
+    return _join(result)
+
+
+def coalesce(step_list: list[Step]) -> list[Step]:
+    """Show each stretch of writer and mixed saves between two other steps as one draft."""
+    result: list[Step] = []
+    stretch: list[Step] = []
+    drafts = 0
+
+    def close():
+        nonlocal drafts
+        if not stretch:
+            return
+        drafts += 1
+        last = stretch[-1]
+        if len(stretch) == 1:
+            result.append(Step(last.kind, f"edit-{drafts}", last.label, None, last.runs, last.saves))
+        else:
+            base = _settle(result[-1].runs) if result else []
+            kind = "mixed" if any(s.kind == "mixed" for s in stretch) else "writer"
+            result.append(Step(kind, f"edit-{drafts}", "✎", None, _between(base, _settle(last.runs)),
+                               sum(s.saves for s in stretch)))
+        stretch.clear()
+
+    for step in step_list:
+        added = {r.by for r in step.runs if r.state == "added" and r.text.strip()}
+        if step.kind in ("writer", "mixed") and added != {"ai"}:
+            stretch.append(step)
+        else:
+            # Any other step, or a save whose new text is all AI, stands on its own.
+            close()
+            if step.kind in ("writer", "mixed"):
+                stretch.append(step)
+                close()
+            else:
+                result.append(step)
+    close()
+    return result
+
+
+def _prompt_word(token: str) -> str:
+    return re.sub(r"\W", "", token.lower())
+
+
+def prompt_words(runs: list[Run], prompts: list[str], n: int = 4) -> list[Run]:
+    """Mark AI text that repeats n or more words in a row from the writer's prompts."""
+    grams = set()
+    for prompt in prompts:
+        words = [w for w in map(_prompt_word, prompt.split()) if w]
+        grams.update(tuple(words[i:i + n]) for i in range(len(words) - n + 1))
+    if not grams:
+        return runs
+    result: list[Run] = []
+    for run in runs:
+        if run.by != "ai":
+            result.append(run)
+            continue
+        tokens = _tokenize(run.text)
+        words = [_prompt_word(t) for t in tokens]
+        marked = [False] * len(tokens)
+        for i in range(len(tokens) - n + 1):
+            if all(words[i:i + n]) and tuple(words[i:i + n]) in grams:
+                marked[i:i + n] = [True] * n
+        result += [Run(t, "writer-prompt" if m else "ai", run.state) for t, m in zip(tokens, marked)]
+    return _join(result)
 
 
 def _apply_mixed_diff(before: list[Run], text: str, ai_ranges: list[list[int]]) -> list[Run]:
@@ -387,6 +491,8 @@ summary { cursor:pointer; }
 .post span.writer::before { content:"✎ "; }
 ins.ai { text-decoration:none; background:#deebff; }
 ins.writer { background:#ffe8d3; }
+.writer-prompt { color:#a74405; text-decoration:underline dotted; }
+ins.writer-prompt { background:#fff1e3; }
 .post:empty::before { content:"No saved draft yet. Choose Next to see the first draft."; color:#53616b; }
 .step:not(.exchange)>.exchange { background:transparent; color:#53616b; }
 body>p { font-size:1rem; max-width:74ch; }
@@ -422,7 +528,13 @@ body>p { font-size:1rem; max-width:74ch; }
                             adjusted.append([new_start, new_end])
                     r["ai"] = adjusted
         stripped.append(r)
-    step_list = steps(stripped)
+    step_list = coalesce(steps(stripped))
+    prompts: list[str] = []
+    for step in step_list:
+        if step.kind == "exchange":
+            prompts.append(step.exchange["prompt"])
+        step.runs = prompt_words(step.runs, prompts)
+    quoted = any(r.by == "writer-prompt" for step in step_list for r in step.runs)
 
     # Count published records and get the last one's date
     published_records = [r for r in recs if r.get("type") == "published"]
@@ -477,6 +589,9 @@ body>p { font-size:1rem; max-width:74ch; }
         header_after += ('<p>Authorship is estimated. Blue marks AI text and orange underlining marks writer edits. '
                          'Matches of six or more words count as AI text. '
                          'Short or repeated phrases can be misattributed.</p>')
+    if quoted:
+        header_after += ('<p>Orange text with a dotted underline is AI text that repeats four or more words '
+                         'in a row from the writer&#x27;s prompts.</p>')
     page = f'''<!doctype html>
 <html lang="en">
 <head>
@@ -525,6 +640,8 @@ def render_step(step: Step) -> str:
             added = {run.by for run in step.runs if run.state == "added" and run.text.strip()}
             if added == {"ai"}:
                 text = "This draft adds text matching the AI reply."
+            elif added and added <= {"ai", "writer-prompt"}:
+                text = "This draft adds AI text. Dotted orange marks words it took from the writer&#x27;s prompts."
             elif added == {"writer"}:
                 text = "Writer addition. The new words did not match the AI reply."
             elif added:
@@ -539,6 +656,8 @@ def render_step(step: Step) -> str:
             text = step.label + "."
         else:
             text = ""
+        if step.kind in ("writer", "mixed") and step.saves > 1:
+            text += f" {step.saves} saves shown together."
         lines.append(f'<p class="note">{text}</p>')
 
     lines.append("</div>")
