@@ -691,6 +691,9 @@ def attribute(before_text: str, after_text: str, corpus: str) -> list[list[int]]
       6 words in a row (across its tokens) that also appear 6 in a row in the corpus mark the tokens
       from the one holding the first of the 6 words to the one holding the last.
     - A range is the span of marked tokens next to each other (whole tokens, with their whitespace).
+    - An added token is marked too when 6 words in a row of after_text holding it (kept words
+      included) appear 6 in a row in the corpus and it holds a word new to the text: a small AI
+      edit inside existing text. A change of punctuation or case alone is never marked this way.
     """
     # Tokenize after_text and identify which tokens are added via diff
     after_tokens = _tokenize(after_text)
@@ -805,7 +808,36 @@ def attribute(before_text: str, after_text: str, corpus: str) -> list[list[int]]
             end_pos = stretch[current_range_tokens[-1]][0] + len(stretch[current_range_tokens[-1]][1])
             marked_ranges.append([start_pos, end_pos])
 
-    return marked_ranges
+    # A small AI edit inside existing text (a typo fix, a new word) adds fewer than 6 words in a
+    # row. Such an added token is the AI's too when a 6-word run of after_text holding it, kept
+    # words included, appears 6 in a row in the corpus: the AI wrote that run.
+    added_starts = {start for start, _ in added_with_pos}
+    spans, pos = [], 0
+    for token in _tokenize(after_text):
+        spans.append((pos, token))
+        pos += len(token)
+    words = [(w, i) for i, (_, token) in enumerate(spans) for w in re.findall(r"\w+", token.lower())]
+    # Only a token holding a new word counts: matching ignores punctuation and case, so it can't
+    # say who changed only those.
+    old_words = re.findall(r"\w+", before_text.lower())
+    new_words = SequenceMatcher(None, old_words, [w for w, _ in words], autojunk=False)
+    fresh = {words[j][1] for tag, _, _, j1, j2 in new_words.get_opcodes()
+             if tag in ("insert", "replace") for j in range(j1, j2)}
+    extra: set[int] = set()
+    for i in range(len(words) - 5):
+        if tuple(w for w, _ in words[i:i + 6]) in corpus_sequences:
+            extra.update(t for t in range(words[i][1], words[i + 5][1] + 1)
+                         if spans[t][0] in added_starts and t in fresh)
+    if not extra:
+        return marked_ranges
+    ranges = marked_ranges + [[spans[t][0], spans[t][0] + len(spans[t][1])] for t in sorted(extra)]
+    merged: list[list[int]] = []
+    for start, end in sorted(ranges):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return merged
 
 
 def build(posts: Path, out: Path) -> list[str]:
