@@ -2,7 +2,7 @@
 from pathlib import Path
 
 FIELDS = {
-    "read": ({"content"}, {"content", "offset", "limit"}),
+    "read": (set(), {"content"}, {"content", "offset", "limit"}),
     "write": ({"content"},),
     "edit": ({"newString"}, {"unifiedDiff"}, {"oldString", "newString"},
              {"oldString", "newString", "unifiedDiff"}),

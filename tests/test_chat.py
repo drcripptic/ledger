@@ -154,12 +154,15 @@ def test_failed_read_of_missing_draft_is_kept(timeline):
     timeline('tool_call', name='read_file', status='failed', callId='r', error='file does not exist',
              detail=dict(type='read', filePath=str(Path('example/post.md').absolute())))
     write_draft(timeline)
+    # Some providers record a read without its content.
+    timeline('tool_call', name='read_file', status='completed', callId='r2',
+             detail=dict(type='read', filePath=str(Path('example/post.md').absolute())))
     timeline('user_message', '/ledger-end')
     chat.finish()
     assert recording.DONE.exists()
     preview()
     rows = [json.loads(r) for r in (PREVIEW / 'example/trace.jsonl').read_text().splitlines()]
-    assert [t['name'] for t in rows[1]['tools']] == ['Read', 'Write']
+    assert [t['name'] for t in rows[1]['tools']] == ['Read', 'Write', 'Read']
 
 
 @pytest.mark.parametrize('case', ['other-file', 'failed-write', 'external'])
