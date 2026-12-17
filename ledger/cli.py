@@ -131,8 +131,7 @@ def main():
     from ledger.release import prepare
     release = subparsers.add_parser("prepare", help="Copy an approved preview to a private PR branch")
     release.add_argument("--repo", type=Path, required=True)
-    release.add_argument("--comment", type=int, required=True)
-    release.set_defaults(func=lambda args: prepare(args.repo, args.comment))
+    release.set_defaults(func=lambda args: prepare(args.repo))
 
     from ledger.preview import show
     review = subparsers.add_parser("preview", help="Build a private Replay from a finished session")

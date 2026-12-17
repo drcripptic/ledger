@@ -14,12 +14,14 @@ To withhold an exchange, begin its prompt with `ledger private`. You can also ma
 
 Keep the working directory private, including its hidden recorder files. Sampling every two seconds can combine rapid saves. Authorship is estimated by matching runs of at least six words. An interrupted recording must be kept for recovery. Never reuse a failed folder for another post.
 
-## Preparing a private release branch
+## Publishing
 
-1. From the writing folder, run `ledger preview --repo /path/to/private-checkout` to include the existing site. Review the output and trace in `.ledger/preview` along with the post and full conversation. A fresh preview can change the digest.
-2. The owner of the private GitHub repository approves the exact version and SHA-256 in a private issue comment with the text `Publish summer-rain v1 DIGEST`. The owner must review this exact bundle before approving. No local approval file is accepted.
-3. Prepare a clean branch off current main in the private checkout. Run `ledger prepare --repo /path/to/private-checkout --comment NUMBER`, where NUMBER is the comment ID. The authenticated GitHub CLI reads the approval. The command copies the reviewed files to the branch. It never commits, pushes, merges or changes Pages.
-4. Review the private PR diff, match each changed file to the preview, recheck the owner's approval and verify Pages serves only main's docs folder before merging. Check the served index, post, Replay and trace after release. A revert cannot recall downloaded copies.
+Publishing takes one action from the writer: after reviewing the private preview, the writer says to publish it, in one chat message or with one click. Nothing else is asked of the writer for each post.
+
+1. The preview is built from the writing folder (`/ledger-end` or `/ledger-preview`; `ledger preview --repo /path/to/private-checkout` includes the existing site). The writer reviews the post and its whole history in it.
+2. The writer says to publish.
+3. On a clean branch off main in the private checkout, `ledger prepare --repo /path/to/private-checkout` copies exactly the reviewed bytes. It refuses if the recording, the preview or the published files changed since the preview, if a release path falls outside `docs/` and the post's folder, or if an earlier version or another post would change. It never commits, pushes, merges or changes Pages.
+4. Commit, open the PR, match each changed file to the preview, and merge. GitHub Pages serves only main's `docs/` folder; turning it on is a one-time setting. Check the served index, post, Replay and trace after release. A revert can't recall copies already downloaded.
 
 The older import, site and publish commands remain for legacy data. Use the private preview workflow for new recordings.
 

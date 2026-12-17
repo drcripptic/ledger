@@ -1,5 +1,7 @@
 # 0004 · Separate writing, private preview and publication
 
+**Status: withdrawn by the writer, 17 Dec 2026, and replaced by [0005](0005-one-step-publishing.md).** Kept for the record.
+
 Approved design, 16 December 2026. Amends the location in 0002 and recording and release in 0003. The v1 trace and existing hook imports remain valid.
 
 ## Why
