@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 
@@ -42,21 +43,21 @@ def cmd_snapshot(args):
 
 
 def cmd_start(args):
-    """Start recording for a post."""
+    from ledger.recording import start
     if not args.slug:
-        print("Error: start requires a slug argument", file=sys.stderr)
-        sys.exit(1)
+        raise ValueError("start requires a slug")
+    start(args.slug, args.session)
     print("Recording.")
 
 
 def cmd_end(args):
-    """End recording."""
-    print("Recording.")
+    from ledger.recording import end
+    end()
+    print("Saved privately.")
 
 
 def cmd_private(args):
-    """Mark as private."""
-    print("Recording.")
+    raise ValueError("Use ledger private at the start of the prompt in your writing chat")
 
 
 def cmd_import_claude_code(args):
@@ -127,9 +128,45 @@ def main():
     
     subparsers = parser.add_subparsers(dest="command", metavar="command")
     
+    from ledger.release import prepare
+    release = subparsers.add_parser("prepare", help="Copy an approved preview to a private PR branch")
+    release.add_argument("--repo", type=Path, required=True)
+    release.add_argument("--comment", type=int, required=True)
+    release.set_defaults(func=lambda args: prepare(args.repo, args.comment))
+
+    from ledger.preview import show
+    review = subparsers.add_parser("preview", help="Build a private Replay from a finished session")
+    review.add_argument("--repo", type=Path, help="Private repository with existing published posts")
+    review.set_defaults(func=lambda args: show(args.repo))
+
+    from ledger import chat
+    begin = subparsers.add_parser("chat-start", help="Record the current chat")
+    begin.add_argument("slug")
+    begin.set_defaults(func=lambda args: chat.begin(args.slug))
+    finish = subparsers.add_parser("chat-end", help="End the current recording and preview")
+    finish.add_argument("--repo", type=Path)
+
+    def end_and_preview(args):
+        chat.finish()
+        show(args.repo)
+
+    finish.set_defaults(func=end_and_preview)
+
+    from ledger.writer import write
+    writer = subparsers.add_parser("write", help="Start a new private writing chat")
+    writer.add_argument("slug")
+    writer.add_argument("--repo", type=Path, help="Include the existing public index in preview")
+
+    def write_and_preview(args):
+        write(args.slug)
+        show(args.repo)
+
+    writer.set_defaults(func=write_and_preview)
+
     # start subcommand
     start_parser = subparsers.add_parser("start", help="Start recording for a post")
     start_parser.add_argument("slug", nargs="?", default="", help="Post slug")
+    start_parser.add_argument("--session", help="Writing session UUID")
     start_parser.set_defaults(func=cmd_start)
     
     # end subcommand
@@ -176,7 +213,16 @@ def main():
         parser.print_help()
         return
     
-    args.func(args)
+    if args.command in {"publish", "site", "import-claude-code"}:
+        root = Path(getattr(args, "root", getattr(args, "posts", ".")))
+        if any((p / ".ledger/session").exists() for p in (Path.cwd(), root)):
+            parser.error("Use preview in a dedicated writing session")
+    try:
+        args.func(args)
+    except (EOFError, KeyboardInterrupt):
+        parser.error("Interrupted. Retain this folder and transcript for recovery.")
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

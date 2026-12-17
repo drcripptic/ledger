@@ -38,6 +38,8 @@ def watch(slug, root, now, sleep, stop):
         if stop():
             return
         
+        if any(p.is_symlink() for p in (post_path.parent, post_path, ledger_dir, snapshots_path)):
+            raise ValueError("A writing path contains a symbolic link")
         # Check once - read directly and treat FileNotFoundError as missing
         try:
             text = post_path.read_text()

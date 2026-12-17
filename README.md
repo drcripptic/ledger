@@ -2,7 +2,26 @@
 
 **AI-assisted writing, with full observability.**
 
-> Status: alpha. This README describes what ledger is for. Nothing is built yet, and everything here may change.
+> Status: alpha. Use synthetic data to rehearse the writing and release workflow before publishing.
+
+## Writing with a private preview
+
+In a configured Paseo writing workspace, send `/ledger-start` in the agent chat you are using. Wait for “Recording.” Discuss and revise the draft there. You can also edit the Markdown file by hand. Send `/ledger-end` in the same chat for a private Replay link. Opening a chat starts nothing. Ending a recording never releases the post.
+
+For setup, install the package with Python 3.10 or newer on macOS or Linux. From the source tree, run `python3 integrations/paseo/install.py /path/to/writing /path/to/bin/ledger summer-rain` once in preparation for a new post. Choose an empty private folder outside any checkout. This installs workspace commands for Codex, Claude Code and OpenCode. The recorder requires the local Paseo timeline schema, agent identity and structured file operations. Codex has been rehearsed with synthetic messages. Other providers still need a live compatibility check. Stay with the same model. Use text prompts and limit file tools to the post. Other tools or missing history can prevent preview.
+
+To withhold an exchange, begin its prompt with `ledger private`. You can also mark exchanges in the post's front matter before ending, for example `private: [x2]`. A withheld exchange leaves a visible gap. Text retained in the draft or repeated later can still be visible. Review the whole history.
+
+Keep the working directory private, including its hidden recorder files. Sampling every two seconds can combine rapid saves. Authorship is estimated by matching runs of at least six words. An interrupted recording must be kept for recovery. Never reuse a failed folder for another post.
+
+## Preparing a private release branch
+
+1. From the writing folder, run `ledger preview --repo /path/to/private-checkout` to include the existing site. Review the output and trace in `.ledger/preview` along with the post and full conversation. A fresh preview can change the digest.
+2. The owner of the private GitHub repository approves the exact version and SHA-256 in a private issue comment with the text `Publish summer-rain v1 DIGEST`. The owner must review this exact bundle before approving. No local approval file is accepted.
+3. Prepare a clean branch off current main in the private checkout. Run `ledger prepare --repo /path/to/private-checkout --comment NUMBER`, where NUMBER is the comment ID. The authenticated GitHub CLI reads the approval. The command copies the reviewed files to the branch. It never commits, pushes, merges or changes Pages.
+4. Review the private PR diff, match each changed file to the preview, recheck the owner's approval and verify Pages serves only main's docs folder before merging. Check the served index, post, Replay and trace after release. A revert cannot recall downloaded copies.
+
+The older import, site and publish commands remain for legacy data. Use the private preview workflow for new recordings.
 
 ## Why
 
