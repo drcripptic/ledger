@@ -181,3 +181,47 @@ def test_crossing_range_keeps_visible_ai_text():
     page = render(text, [{"type": "snapshot", "by": "mixed", "text": text,
                           "after": None, "ai": [[4, len(text)]]}])
     assert '<ins class="ai">Seven words written by a writing assistant.</ins>' in page
+
+
+# A save that is exactly the copy before it with one of the AI's Edit calls applied (old_string
+# replaced by new_string, once) is the AI's whole change: its "ai" ranges cover all its added
+# text, punctuation and case included. Anything else falls back to matching.
+
+def test_a_save_that_is_exactly_an_ai_edit(tmp_path):
+    before = "This is not without risk, there will be temptations. Ledger is mine."
+    old, new = "risk, there will", "risk. There will"
+    edit = {"type": "tool_use", "id": "t1", "name": "Edit",
+            "input": {"file_path": "/p/a-post/post.md", "old_string": old, "new_string": new}}
+    t = session(tmp_path, "s1", turn("ledger start a-post", 0), turn("Draft.", 1),
+                [prompt("Clean it up.", 2), reply(2, "Done.", edit)])
+    after = before.replace(old, new)
+    save(tmp_path, [saved(1, 30, before), saved(2, 30, after)])
+    import_claude_code("a-post", [t], tmp_path)
+    s = snaps(tmp_path)
+    marked = "".join(after[a:b] for a, b in s[1]["ai"])
+    assert "risk." in marked and "There" in marked and "mine" not in marked
+
+
+def test_a_save_with_more_than_the_edit_falls_back(tmp_path):
+    before = "This is not without risk, there will be temptations."
+    old, new = "risk, there", "risk. There"
+    edit = {"type": "tool_use", "id": "t1", "name": "Edit",
+            "input": {"file_path": "/p/a-post/post.md", "old_string": old, "new_string": new}}
+    t = session(tmp_path, "s1", turn("ledger start a-post", 0), turn("Draft.", 1),
+                [prompt("Clean it up.", 2), reply(2, "Done.", edit)])
+    after = before.replace(old, new) + " My own line."
+    save(tmp_path, [saved(1, 30, before), saved(2, 30, after)])
+    import_claude_code("a-post", [t], tmp_path)
+    assert snaps(tmp_path)[1]["ai"] == []
+
+
+def test_an_edit_made_after_the_save_doesnt_count(tmp_path):
+    before = "This is not without risk, there will be temptations."
+    old, new = "risk, there", "risk. There"
+    edit = {"type": "tool_use", "id": "t1", "name": "Edit",
+            "input": {"file_path": "/p/a-post/post.md", "old_string": old, "new_string": new}}
+    t = session(tmp_path, "s1", turn("ledger start a-post", 0), turn("Draft.", 1),
+                [prompt("Clean it up.", 3), reply(3, "Done.", edit)])
+    save(tmp_path, [saved(1, 30, before), saved(2, 30, before.replace(old, new))])
+    import_claude_code("a-post", [t], tmp_path)
+    assert snaps(tmp_path)[1]["ai"] == []

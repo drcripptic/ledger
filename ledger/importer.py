@@ -1,7 +1,7 @@
 import json, re
 from pathlib import Path
 from ledger.claude_code import exchanges
-from ledger.site import attribute as site_attribute
+from ledger.site import Run, attribute as site_attribute, diff as site_diff
 
 REDACTED = "Redacted: it touches .ledger/."
 
@@ -109,12 +109,57 @@ def _written(paths):
     return out
 
 
+def _edits(paths):
+    """The AI's file edits, as (timestamp cut to whole seconds, old_string, new_string)."""
+    out = []
+
+    def walk(ts, obj):
+        if isinstance(obj, dict):
+            if isinstance(obj.get("old_string"), str) and isinstance(obj.get("new_string"), str):
+                out.append((ts, obj["old_string"], obj["new_string"]))
+            for v in obj.values():
+                if isinstance(v, (dict, list)):
+                    walk(ts, v)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk(ts, item)
+
+    for t in paths:
+        for line in Path(t).read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(rec, dict) or rec.get("type") != "assistant" or rec.get("isSidechain"):
+                continue
+            content = (rec.get("message") or {}).get("content")
+            for block in content if isinstance(content, list) else []:
+                if isinstance(block, dict) and block.get("type") == "tool_use":
+                    walk((rec.get("timestamp") or "")[:19], block.get("input", {}))
+    return out
+
+
+def _edit_ranges(before, text, edits, cutoff_at):
+    """All of the added text, when text is exactly before with one of the AI's edits applied."""
+    if not any(ts <= cutoff_at[:19] and old and old in before and before.replace(old, new, 1) == text
+               for ts, old, new in edits):
+        return None
+    ranges, pos = [], 0
+    for run in site_diff([Run(before, "writer", "kept")], text, "ai"):
+        if run.state == "removed":
+            continue
+        if run.state == "added":
+            ranges.append([pos, pos + len(run.text)])
+        pos += len(run.text)
+    return ranges
+
+
 def _ai_corpus(written, cutoff_at):
     """What the AI had written by cutoff_at (whole seconds)."""
     return "\n\n".join(t for ts, t in written if ts <= cutoff_at[:19])
 
 
-def _snapshots(copies, xs, ids, written, slug):
+def _snapshots(copies, xs, ids, written, slug, edits=()):
     """(by, after, text) per change, in copy order."""
     # Skip save copies entirely if any hook copies exist
     if _has_hook_copies(copies):
@@ -180,8 +225,9 @@ def _snapshots(copies, xs, ids, written, slug):
 
         # For mixed: compute AI ranges (always include ai key)
         if by == "mixed":
+            exact = _edit_ranges(prev, text, edits, c.get("at", ""))
             corpus = _ai_corpus(written, c.get("at", ""))
-            rec["ai"] = site_attribute(prev, text, corpus)
+            rec["ai"] = exact if exact is not None else site_attribute(prev, text, corpus)
 
         prev = text  # Update prev AFTER using it for attribute()
         out.append(rec)
@@ -225,7 +271,8 @@ def import_claude_code(slug, transcripts, root=".", *, offset=0, source="claude-
     where = {i: it for it in items for i in it["ids"]}
     lead = []
     written = _written(_transcripts(transcripts, root))
-    for s in _snapshots(_copies(root / slug), xs, ids, written, slug):
+    paths = _transcripts(transcripts, root)
+    for s in _snapshots(_copies(root / slug), xs, ids, written, slug, _edits(paths)):
         (where[s["after"]]["snaps"] if s["after"] else lead).append(s)
     for it in items:
         if it["kind"] == "withheld" and it["snaps"]:

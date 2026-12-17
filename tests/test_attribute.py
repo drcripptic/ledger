@@ -95,3 +95,36 @@ def test_removed_text_does_not_shift_the_ranges():
     after = "Keep this. End. The quick brown fox jumps over the lazy dog."
     i = after.index("The quick")
     assert attribute(before, after, CORPUS) == [[i, len(after)]]
+
+
+# A small AI edit inside existing text: an added token also counts as the AI's when a 6-word run of
+# after_text holding it (kept words included) appears 6 in a row in the corpus.
+
+EDIT = ("This is not without risk. There will be temptations to shade exactly how much the AI "
+        "is involved, or to overly rely on it.")
+
+
+def test_small_ai_fixes_inside_existing_text():
+    before = ("This is not without risk, there will be temptations to shade exactly much the AI "
+              "is involved. Or overly rely on the AI.")
+    after = ("This is not without risk. There will be temptations to shade exactly how much the AI "
+             "is involved. Or overly rely on the AI.")
+    ranges = attribute(before, after, EDIT)
+    marked = "".join(after[a:b] for a, b in ranges)
+    assert "how" in marked
+    # "risk, there" to "risk. There" changes only punctuation and case, which matching can't see.
+    assert "There" not in marked
+    assert "Or" not in marked and "rely" not in marked
+
+
+def test_a_writer_word_inside_ai_text_stays_the_writers():
+    before = "There will be temptations to shade exactly how much the AI is involved."
+    after = "There will be strong temptations to shade exactly how much the AI is involved."
+    assert attribute(before, after, EDIT) == []
+
+
+def test_punctuation_only_change_inside_ai_text_stays_the_writers():
+    corpus = "On publication, readers don't just see the final text—they can click into the piece."
+    before = "On publication, readers don't just see the final text—they can click into the piece."
+    after = "On publication, readers don't just see the final text, they can click into the piece."
+    assert attribute(before, after, corpus) == []
