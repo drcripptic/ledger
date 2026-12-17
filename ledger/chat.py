@@ -62,6 +62,10 @@ def timeline(agent, action, previous=None):
                 (sid, previous["seq"], seq)):
                 row = json.loads(raw)
                 item = row["item"]
+                if rows and item["type"] == "user_message" and marker(item.get("text", ""), action):
+                    # The span ends at the first end marker; a retry after a refusal adds nothing.
+                    rows.append(row)
+                    break
                 if item["type"] == "assistant_message" and not item.get("text"):
                     item["text"] = "".join(json.loads(part) for (part,) in db.execute(
                         "SELECT text_json FROM timeline_text WHERE scope_id=? AND seq_start=? "
@@ -130,12 +134,19 @@ def normalize(rows, info):
             # The start command's own invocation and acknowledgement precede the writing.
             continue
         elif kind == "assistant_message":
+            # A reply may link the draft by its local path: point the link at the post instead.
+            # The words are unchanged; any other local path is still refused below.
+            local = str(destination(slug).absolute())
+            item["text"] = item["text"].replace("file://" + local, str(destination(slug)))
+            item["text"] = item["text"].replace(local, str(destination(slug)))
             check_text(item["text"])
             add("assistant", [dict(type="text", text=item["text"])])
             answered |= bool(item["text"].strip())
         elif kind == "tool_call":
-            require(item["status"] == "completed" and not item.get("mcp") and not item.get("error"),
-                    "Incomplete or external tool")
+            # An agent may check for the draft before writing it: a failed read of the draft only.
+            missing = (item["status"] == "failed" and (item.get("detail") or {}).get("type") == "read")
+            require((item["status"] == "completed" and not item.get("error") or missing)
+                    and not item.get("mcp"), "Incomplete or external tool")
             name, args = post_tool(item["detail"], destination(slug))
             check_text(json.dumps(args, ensure_ascii=False))
             add("assistant", [dict(type="tool_use", name=name, input=args, id=item["callId"])])
@@ -145,8 +156,15 @@ def normalize(rows, info):
     return b"".join((json.dumps(e, ensure_ascii=False) + "\n").encode() for e in events)
 
 
+def stopped_after_refusal():
+    """A refused /ledger-end has already stopped and flushed the watcher, and stored nothing."""
+    return (not recording.running() and recording.STOP.exists() and
+            (recording.STATE / "flushed").exists() and not recording.DONE.exists())
+
+
 def finish():
-    require(recording.running(), "No live watcher in this workspace")
+    retry = stopped_after_refusal()
+    require(retry or recording.running(), "No live watcher in this workspace")
     info = json.loads((recording.STATE / "session").read_text())
     agent, provider, model = identity()
     chat = info.get("chat", {})
@@ -154,6 +172,14 @@ def finish():
             "Finish in the same agent and model")
     post = destination(info["slug"])
     rows = timeline(agent, "end", chat)
+    if retry:
+        require(post.is_file() and not post.is_symlink() and not post.parent.is_symlink(),
+                "No draft has been saved yet")
+        copies = post.parent / ".ledger/snapshots.jsonl"
+        require(json.loads(copies.read_text().splitlines()[-1])["text"] == post.read_text(),
+                "Final edit was not recorded")
+        recording.store_transcript(agent + ".jsonl", normalize(rows, info))
+        return
     if not post.is_file():
         recording.STOP.touch(exist_ok=False)
         recording.wait_for(lambda: not recording.running())
