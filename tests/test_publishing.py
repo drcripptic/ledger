@@ -48,10 +48,19 @@ def clone(recorded, tmp_path, monkeypatch):
 
     monkeypatch.setattr(release, "repository", repository)
     calls = []
+    github = dict(state="MERGED", head=None, files=None)
 
-    def gh(*args):
-        calls.append(args)
-        return "https://github.com/writer/posts/pull/7"
+    def gh(*args, binary="gh"):
+        """A stand-in GitHub: creates PR 7 for the pushed branch and reports it back."""
+        calls.append(dict(args=args, binary=binary))
+        if args[:2] == ("pr", "create"):
+            return "https://github.com/writer/posts/pull/7"
+        assert args[:3] == ("pr", "view", "7")
+        branch = "publish/sample-v1"
+        head = github["head"] or git(remote, "rev-parse", branch)
+        files = github["files"] or git(remote, "diff", "--name-only", "main", branch).splitlines()
+        return json.dumps(dict(state=github["state"], headRefOid=head,
+                               files=[dict(path=f) for f in files]))
 
     monkeypatch.setattr(publishing, "gh", gh)
     record = tmp_path / "merged.txt"
@@ -59,7 +68,7 @@ def clone(recorded, tmp_path, monkeypatch):
              "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(' '.join(sys.argv[2:]))",
              str(record), "{repo}", "{pr}"]
     Path(".ledger-release.json").write_text(json.dumps(dict(repo=str(repo), merge=merge)))
-    return dict(repo=repo, remote=remote, record=record, calls=calls)
+    return dict(repo=repo, remote=remote, record=record, calls=calls, github=github)
 
 
 def test_one_command_publishes_the_reviewed_preview(clone, capsys):
@@ -75,7 +84,13 @@ def test_one_command_publishes_the_reviewed_preview(clone, capsys):
     assert shown == (BUNDLE / "docs/sample/index.html").read_text().rstrip("\n")
     assert git(remote, "log", "-1", "--format=%s", "publish/sample-v1") == "Publish sample v1"
     assert clone["record"].read_text() == "writer/posts 7"
-    assert clone["calls"] and clone["calls"][0][:2] == ("pr", "create")
+    create = clone["calls"][0]["args"]
+    assert create[:2] == ("pr", "create")
+    body = create[create.index("--body") + 1]
+    # The PR states what was checked and how to undo it.
+    assert "Tested: source, base and preview digests match." in body
+    assert "Undo: revert this PR and redeploy the previous site." in body
+    assert ("pr", "view", "7") == clone["calls"][1]["args"][:3]
     out = capsys.readouterr().out
     assert "https://writer.github.io/posts/sample/" in out
     # The private notes never reach the release clone's working tree.
@@ -127,3 +142,42 @@ def test_cli_release(clone, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["ledger", "release"])
     cli.main()
     assert clone["record"].read_text() == "writer/posts 7"
+
+
+def test_merge_refusal_reports_stdout_and_stderr(clone):
+    from ledger.publishing import release
+    config = json.loads(Path(".ledger-release.json").read_text())
+    config["merge"] = [sys.executable, "-c",
+                       "import sys; print('reason on stdout'); print('reason on stderr', file=sys.stderr); sys.exit(1)",
+                       "{repo}", "{pr}"]
+    Path(".ledger-release.json").write_text(json.dumps(config))
+    preview()
+    with pytest.raises(ValueError) as refused:
+        release()
+    assert "reason on stdout" in str(refused.value) and "reason on stderr" in str(refused.value)
+
+
+@pytest.mark.parametrize("bad", ["state", "head", "files"])
+def test_merge_is_confirmed_on_github(clone, capsys, bad):
+    """A zero exit isn't enough: GitHub must say MERGED, for the pushed commit, with only this post's files."""
+    from ledger.publishing import release
+    if bad == "state":
+        clone["github"]["state"] = "OPEN"
+    if bad == "head":
+        clone["github"]["head"] = "0" * 40
+    if bad == "files":
+        clone["github"]["files"] = ["docs/sample/index.html", "NOTES.md"]
+    preview()
+    with pytest.raises(ValueError):
+        release()
+    assert "github.io" not in capsys.readouterr().out
+
+
+def test_configured_gh_is_used(clone):
+    from ledger.publishing import release
+    config = json.loads(Path(".ledger-release.json").read_text())
+    config["gh"] = "/opt/wrapper/gh"
+    Path(".ledger-release.json").write_text(json.dumps(config))
+    preview()
+    release()
+    assert {c["binary"] for c in clone["calls"]} == {"/opt/wrapper/gh"}

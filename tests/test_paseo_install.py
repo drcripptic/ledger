@@ -94,3 +94,14 @@ def test_merge_command_must_name_the_pr(folder, tmp_path):
     clone.mkdir()
     with pytest.raises(ValueError):
         paseo.install(root, binary, "a-post", release=clone, merge=["/bin/merge"])
+
+
+def test_publish_config_can_name_gh(folder, tmp_path):
+    root, binary = folder
+    clone = tmp_path / "posts"
+    clone.mkdir()
+    merge = ["/bin/merge", "{repo}", "{pr}"]
+    paseo.install(root, binary, "a-post", release=clone, merge=merge, gh="/opt/wrapper/gh")
+    import json
+    config = json.loads((root / ".ledger-release.json").read_text())
+    assert config == {"repo": str(clone.resolve()), "merge": merge, "gh": "/opt/wrapper/gh"}
