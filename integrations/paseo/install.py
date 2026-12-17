@@ -1,4 +1,4 @@
-"""Install two workspace-local commands, without editing provider settings."""
+"""Install the writing chat's workspace-local commands, without editing provider settings."""
 import argparse
 from pathlib import Path
 import re
@@ -11,7 +11,7 @@ def install(root, binary, slug):
     if not binary.is_file() or not root.is_dir():
         raise ValueError("Provide the installed CLI and an existing writing directory")
     writes = {}
-    for command in ("ledger-start", "ledger-end"):
+    for command in ("ledger-start", "ledger-end", "ledger-preview"):
         template = (Path(__file__).parent / command / "SKILL.md").read_text()
         body = template.replace("@LEDGER@", shlex.quote(str(binary.absolute()))).replace("@POST@", slug)
         for provider in (".agents", ".claude", ".codex"):
