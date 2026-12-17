@@ -34,9 +34,19 @@ def clone(recorded, tmp_path, monkeypatch):
     git(seed, "push", "-q", str(remote), "main")
     repo = tmp_path / "posts"
     subprocess.run(["git", "clone", "-q", "--sparse", str(remote), str(repo)], check=True)
-    git(repo, "sparse-checkout", "set", "docs")
+    # Non-cone patterns: cone mode always checks out top-level files such as private notes.
+    git(repo, "sparse-checkout", "set", "--no-cone", "/docs/")
     from ledger import publishing, release
-    monkeypatch.setattr(release, "repository", lambda path: "writer/posts")
+
+    def repository(path):
+        # Like the real check: a Path, on a separate branch, never a detached HEAD or main.
+        assert isinstance(path, Path)
+        branch = git(path, "branch", "--show-current")
+        if not branch or branch == "main":
+            raise ValueError("Use a clean, separate PR branch")
+        return "writer/posts"
+
+    monkeypatch.setattr(release, "repository", repository)
     calls = []
 
     def gh(*args):
