@@ -135,3 +135,89 @@ def test_empty_end_stops_watcher(timeline):
         chat.finish()
     assert not recording.running()
     assert not PREVIEW.exists()
+
+
+def write_draft(timeline, draft='Rain falls gently on the winter garden.'):
+    post = Path('example/post.md')
+    timeline('tool_call', name='Write', status='completed', callId='w',
+             detail=dict(type='write', filePath=str(post.absolute()), content=draft))
+    timeline('assistant_message', draft)
+    post.write_text(draft)
+    recording.wait_for(lambda: (post.parent / '.ledger/snapshots.jsonl').exists())
+    return post
+
+
+def test_failed_read_of_missing_draft_is_kept(timeline):
+    """An agent checking whether the draft exists yet is part of the history, not a refusal."""
+    chat.begin('example')
+    timeline('user_message', 'Draft a sentence.')
+    timeline('tool_call', name='read_file', status='failed', callId='r', error='file does not exist',
+             detail=dict(type='read', filePath=str(Path('example/post.md').absolute())))
+    write_draft(timeline)
+    timeline('user_message', '/ledger-end')
+    chat.finish()
+    assert recording.DONE.exists()
+    preview()
+    rows = [json.loads(r) for r in (PREVIEW / 'example/trace.jsonl').read_text().splitlines()]
+    assert [t['name'] for t in rows[1]['tools']] == ['Read', 'Write']
+
+
+@pytest.mark.parametrize('case', ['other-file', 'failed-write', 'external'])
+def test_other_failed_tools_still_refused(timeline, case):
+    chat.begin('example')
+    timeline('user_message', 'Draft a sentence.')
+    path = '../notes.md' if case == 'other-file' else str(Path('example/post.md').absolute())
+    detail = dict(type='read', filePath=path)
+    if case == 'failed-write':
+        detail = dict(type='write', filePath=path, content='x')
+    timeline('tool_call', name='t', status='failed', callId='r', error='no', mcp=case == 'external',
+             detail=detail)
+    write_draft(timeline)
+    timeline('user_message', '/ledger-end')
+    with pytest.raises(ValueError):
+        chat.finish()
+    assert not recording.DONE.exists()
+
+
+def test_second_end_finishes_a_stopped_recording(timeline, monkeypatch):
+    """A refused /ledger-end leaves the watcher stopped; sending it again finishes the same span."""
+    chat.begin('example')
+    timeline('user_message', 'Draft a sentence.')
+    post = write_draft(timeline)
+    timeline('user_message', '/ledger-end')
+    real = chat.normalize
+    monkeypatch.setattr(chat, 'normalize', lambda *a: (_ for _ in ()).throw(ValueError('refused')))
+    with pytest.raises(ValueError, match='refused'):
+        chat.finish()
+    assert not recording.running() and not recording.DONE.exists()
+    # The agent's own attempt to finish, then the writer's retry.
+    timeline('tool_call', name='read_file', status='completed', callId='s',
+             detail=dict(type='read', filePath='/somewhere/ledger-end/SKILL.md'))
+    timeline('tool_call', name='run_command', status='completed', callId='x',
+             detail=dict(type='shell', command='ledger chat-end', exitCode=2, output='error'))
+    timeline('assistant_message', 'It failed.')
+    timeline('user_message', '/ledger-end')
+    monkeypatch.setattr(chat, 'normalize', real)
+    chat.finish()
+    assert recording.DONE.exists()
+    preview()
+    text = (PREVIEW / 'example/trace.jsonl').read_text()
+    assert 'SKILL.md' not in text and 'It failed.' not in text
+    with pytest.raises(ValueError):
+        chat.finish()
+
+
+def test_second_end_refuses_an_edit_after_stopping(timeline, monkeypatch):
+    chat.begin('example')
+    timeline('user_message', 'Draft a sentence.')
+    post = write_draft(timeline)
+    timeline('user_message', '/ledger-end')
+    monkeypatch.setattr(chat, 'normalize', lambda *a: (_ for _ in ()).throw(ValueError('refused')))
+    with pytest.raises(ValueError):
+        chat.finish()
+    post.write_text('Changed after the recording stopped.')
+    timeline('user_message', '/ledger-end')
+    monkeypatch.undo()
+    with pytest.raises(ValueError):
+        chat.finish()
+    assert not recording.DONE.exists()
