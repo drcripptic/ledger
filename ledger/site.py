@@ -1,6 +1,7 @@
 """site.diff: diff by author."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 import html
 import json
@@ -987,50 +988,243 @@ def build(posts: Path, out: Path) -> list[str]:
     # Write .nojekyll
     (out / ".nojekyll").write_text("")
 
-    # Build index.html listing published posts
-    index_body_items = []
-    for slug in slugs:
-        post_dir = posts / slug
-        post_md_path = post_dir / "post.md"
+    # Build homepage using index()
+    slugs = index(out)
+
+    return slugs or []
+
+
+def _format_model(model: str) -> str:
+    """Format model name: split on hyphens, capitalize each word; short words (3 letters or fewer) in capitals."""
+    parts = model.split("-")
+    return " ".join(p.upper() if p.isalpha() and len(p) <= 3 else p.capitalize() for p in parts)
+
+
+def _read_site_name(docs: Path) -> str:
+    """Read site name from docs/site.json or default to 'Posts'."""
+    site_json = docs / "site.json"
+    if not site_json.exists():
+        return "Posts"
+    try:
+        data = json.loads(site_json.read_text())
+        return data.get("title", "Posts")
+    except Exception:
+        return "Posts"
+
+
+def _parse_excerpt(text: str, max_len: int = 280) -> str:
+    """Extract first paragraph as plain text, cut at a word to max_len with ellipsis."""
+    # Get body after front matter
+    body = _strip_front_matter(text)
+    
+    # Split into paragraphs and get the first non-empty one
+    paragraphs = body.split("\n\n")
+    first_para = ""
+    for para in paragraphs:
+        stripped = para.strip()
+        if stripped:
+            first_para = stripped
+            break
+    
+    if not first_para:
+        return ""
+    
+    # Convert markdown links [t](u) to just t
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", first_para)
+    
+    # Remove *, _ and backticks
+    text = re.sub(r"[*`_]", "", text)
+    
+    # Collapse whitespace
+    text = " ".join(text.split())
+    
+    if len(text) <= max_len:
+        return text
+    
+    # Cut at last space at or before max_len
+    cut_at = max_len
+    while cut_at > 0 and text[cut_at - 1] != " ":
+        cut_at -= 1
+    
+    if cut_at == 0:
+        cut_at = max_len
+    
+    return text[:cut_at].rstrip() + "…"
+
+
+def index(docs: Path) -> list[str]:
+    """Write docs/index.html from already-published posts and return slugs in order."""
+    docs = Path(docs)
+    
+    site_name = _read_site_name(docs)
+    escaped_site_name = html.escape(site_name)
+    
+    ABOUT = "Every post shows how it was written: each prompt, each AI reply, and which words came from whom."
+    
+    # Collect published posts
+    published_posts: list[tuple[str, str, list[dict]]] = []  # (slug, last_published_at, records)
+    
+    if docs.exists():
+        for entry in docs.iterdir():
+            if not entry.is_dir() or entry.name.startswith("."):
+                continue
+            
+            slug = entry.name
+            trace_path = entry / "trace.jsonl"
+            if not trace_path.exists():
+                continue
+            
+            records = []
+            with open(trace_path) as f:
+                for line in f:
+                    line = line.strip()
+                    if line:
+                        records.append(json.loads(line))
+            
+            # Check if published and find last published record's "at"
+            last_published_at = None
+            has_published = False
+            for r in records:
+                if r.get("type") == "published":
+                    has_published = True
+                    at = r.get("at", "")
+                    if last_published_at is None or at > last_published_at:
+                        last_published_at = at
+            
+            if not has_published:
+                continue
+            
+            published_posts.append((slug, last_published_at, records))
+    
+    # Sort: newest first by "at", then alphabetically by slug for ties
+    sorted_posts = []
+    grouped = {}
+    for slug, at, records in published_posts:
+        if at not in grouped:
+            grouped[at] = []
+        grouped[at].append((slug, records))
+    
+    for at in sorted(grouped.keys(), reverse=True):
+        for slug, records in sorted(grouped[at]):
+            sorted_posts.append((slug, at, records))
+    
+    slugs = [p[0] for p in sorted_posts]
+    
+    # Build card HTML for each post
+    card_htmls = []
+    for slug, last_at, records in sorted_posts:
+        post_md_path = docs / slug / "post.md"
+        post_md_text = ""
         if post_md_path.exists():
             with open(post_md_path, "rb") as f:
                 post_md_bytes = f.read()
             post_md_text = post_md_bytes.decode("utf-8")
-        else:
-            post_md_text = ""
-
+        
         title = _parse_title(post_md_text)
         escaped_title = html.escape(title)
-        index_body_items.append(f'<li><a href="{slug}/">{escaped_title}</a></li>')
-
+        
+        # Find published records
+        published_records = [r for r in records if r.get("type") == "published"]
+        exchange_records = [r for r in records if r.get("type") == "exchange"]
+        
+        # First published date (for time element)
+        first_pub = sorted(published_records, key=lambda x: x.get("at", ""))[0]
+        first_at = first_pub.get("at", "")[:10]
+        day = int(first_at[8:10]) if len(first_at) >= 10 else 1
+        month_num = int(first_at[5:7]) if len(first_at) >= 7 else 1
+        year = first_at[:4] if len(first_at) >= 4 else ""
+        months = ["January", "February", "March", "April", "May", "June",
+                  "July", "August", "September", "October", "November", "December"]
+        month_name = months[month_num - 1] if 1 <= month_num <= 12 else ""
+        date_str = f"{day} {month_name} {year}"
+        
+        # Count exchanges up to the latest published record (by position in trace, not timestamp)
+        # Find the index of the last published record
+        last_pub_idx = None
+        for i, r in enumerate(records):
+            if r.get("type") == "published":
+                last_pub_idx = i
+        
+        # Count exchanges that appear before the last published record
+        exchange_count = sum(1 for r in records[:last_pub_idx] if r.get("type") == "exchange")
+        exchanges_up_to_latest = [r for r in records[:last_pub_idx] if r.get("type") == "exchange"]
+        exchange_str = f"{exchange_count} prompt" + ("s" if exchange_count != 1 else "")
+        
+        # Get distinct models in order of use (up to latest published)
+        seen_models = []
+        for e in exchanges_up_to_latest:
+            model = e.get("model")
+            if model and model not in seen_models:
+                seen_models.append(model)
+        
+        # Format models (escape each formatted model)
+        formatted_models = [html.escape(_format_model(m)) for m in seen_models]
+        models_str = ""
+        if formatted_models:
+            if len(formatted_models) == 1:
+                models_str = f"to {formatted_models[0]}"
+            elif len(formatted_models) == 2:
+                models_str = f"to {formatted_models[0]} and {formatted_models[1]}"
+            else:
+                models_str = "to " + ", ".join(formatted_models[:-1]) + f" and {formatted_models[-1]}"
+        
+        # Latest version
+        latest_version = max(pr.get("version", 0) for pr in published_records)
+        # A revised post says when it was last updated; a first version needs no number.
+        version_str = ""
+        if latest_version > 1:
+            last_at = max(pr.get("at", "") for pr in published_records)[:10]
+            try:
+                y, m, d = last_at.split("-")
+                version_str = f" · updated {int(d)} {months[int(m) - 1]} {y}"
+            except (ValueError, IndexError):
+                version_str = ""
+        
+        # Excerpt
+        excerpt = _parse_excerpt(post_md_text)
+        escaped_excerpt = html.escape(excerpt)
+        
+        card_htmls.append(f'''<article class="card">
+<h2><a href="{slug}/">{escaped_title}</a></h2>
+<p class="meta"><time datetime="{first_at}">{date_str}</time> · {exchange_str}{f" {models_str}" if models_str else ""}{version_str}</p>
+<p class="excerpt">{escaped_excerpt}</p>
+<a href="{slug}/">Read it and see how it was written</a>
+</article>''')
+    
+    cards_html = "\n".join(card_htmls)
+    
+    styles = '''<style>
+body { background:#f9f8f4; color:#202a30; font:17px/1.55 system-ui,sans-serif; margin:0; padding:4vw; }
+header, main { max-width:760px; margin:0 auto; }
+header { padding:1.5em 0 1em; }
+h1 { font:bold clamp(2.4rem,6vw,3.6rem)/1.1 Georgia,serif; margin:0 0 .3em; }
+.about { color:#53616b; font-size:1.05rem; max-width:60ch; margin:0; }
+.card { background:white; border:1px solid #d5dadd; border-radius:10px; padding:1.4em 1.6em; margin:1.4em 0; }
+.card h2 { font:bold 1.7rem/1.2 Georgia,serif; margin:0 0 .3em; }
+.card h2 a { color:#202a30; text-decoration:none; }
+.card h2 a:hover, .card h2 a:focus { color:#234fa5; }
+.meta { color:#53616b; font-size:.92rem; margin:0 0 .8em; }
+.excerpt { font:1.12rem/1.65 Georgia,serif; margin:0 0 1em; }
+.card > a { display:inline-block; color:#234fa5; background:white; border:1px solid #d5dadd; border-radius:6px; text-decoration:none; padding:.35em .8em; }
+.card > a:hover, .card > a:focus { background:#e5edff; }
+</style>'''
+    
     index_html = f'''<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Posts</title>
-<style>
-.step {{ display: none; }}
-.step:target, .step:last-of-type {{ display: block; }}
-.step:target ~ .step:last-of-type {{ display: none; }}
-.ai {{ color: blue; }}
-.writer {{ color: orange; text-decoration: underline; }}
-del {{ text-decoration: line-through; }}
-del.earlier {{ opacity: 0.5; }}
-ins.earlier.ai {{ opacity: 0.7; }}
-ins.earlier.writer {{ opacity: 0.7; }}
-.row {{ margin-bottom: 1em; }}
-.move {{ margin-top: 1em; }}
-</style>
+<title>{escaped_site_name}</title>
+{styles}
 </head>
 <body>
-<h1>Posts</h1>
-<ul>
-{chr(10).join(index_body_items)}
-</ul>
+<header><h1>{escaped_site_name}</h1><p class="about">{ABOUT}</p></header>
+<main>
+{cards_html}
+</main>
 </body>
 </html>'''
-
-    (out / "index.html").write_text(index_html)
-
+    
+    (docs / "index.html").write_text(index_html)
+    
     return slugs

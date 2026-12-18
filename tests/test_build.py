@@ -12,9 +12,8 @@ slugs it wrote, in index order. `ledger site <posts> [--out DIR]` does the same 
   are copies of the post's files, byte for byte (post.md only if it exists). Nothing else of the
   post's folder is copied (not its .ledger/, not anything else).
 - <out>/index.html lists the published posts, newest first by their last published record's
-  "at" (then by slug): a page like site.render's (same head lines, title "Posts", no script,
-  nothing loaded from elsewhere) whose body has <h1>Posts</h1> and then <ul>, one line per post
-  <li><a href="<slug>/">TITLE</a></li> (TITLE as site.render finds it, escaped), and </ul>.
+  "at" (then by slug), one card per post (see tests/test_homepage.py), with no script and nothing
+  loaded from elsewhere.
 - <out>/.nojekyll, empty.
 - Nothing is written outside out. out and its folders are created if needed.
 """
@@ -104,17 +103,14 @@ def test_the_index_newest_first(tmp_path):
     post(posts, "b-new", "B", [x("x1"), published(1, "2026-11-03T10:00:00Z")])
     post(posts, "a-new", "A", [x("x1"), published(1, "2026-11-03T10:00:00Z")])
     assert build(posts, out) == ["revised", "a-new", "b-new", "old"]
-    ls = (out / "index.html").read_text().split("\n")
+    page = (out / "index.html").read_text()
+    ls = page.split("\n")
     assert ls[:6] == ['<!doctype html>', '<html lang="en">', '<head>', '<meta charset="utf-8">',
                       '<meta name="viewport" content="width=device-width, initial-scale=1">', '<title>Posts</title>']
-    i = ls.index("<h1>Posts</h1>")
-    assert ls[i + 1: i + 7] == ["<ul>",
-                                '<li><a href="revised/">Fish &amp; chips</a></li>',
-                                '<li><a href="a-new/">A</a></li>',
-                                '<li><a href="b-new/">B</a></li>',
-                                '<li><a href="old/">Old one</a></li>',
-                                "</ul>"]
-    page = "\n".join(ls)
+    # One card per post, newest first, titles escaped.
+    import re
+    assert re.findall(r'<h2><a href="([^"]+)/">', page) == ["revised", "a-new", "b-new", "old"]
+    assert '<h2><a href="revised/">Fish &amp; chips</a></h2>' in page
     assert "<script" not in page and "src=" not in page and "://" not in page
 
 

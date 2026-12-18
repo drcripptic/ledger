@@ -1,0 +1,6 @@
+{"start": "", "expect": {"css": "article.card"},
+ "steps": [
+  {"name": "title-opens-post", "do": {"click": {"css": "article.card h2 a"}}, "expect": {"css": ".step", "text": "Authorship is estimated"}},
+  {"name": "back-to-home", "do": {"back": {}}, "expect": {"css": "article.card"}},
+  {"name": "read-button-opens-post", "do": {"click": {"text": "Read it and see how it was written", "in": "article.card"}}, "expect": {"css": ".step", "text": "Authorship is estimated"}}
+ ]}
