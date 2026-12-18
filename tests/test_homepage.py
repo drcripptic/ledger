@@ -7,8 +7,9 @@ calling it, so a preview and a release write the same homepage. The site's name 
 docs/site.json {"title": ...}; without it the site is "Posts".
 
 A card: the post's title linked to <slug>/; a line with the date it was first published
-("17 December 2026", in a <time datetime="2026-12-17">), its exchanges ("4 exchanges", "1 exchange")
-with the models used ("with Gemini 4 Carbon"), and its latest version ("v1"); the post's
+("17 December 2026", in a <time datetime="2026-12-17">), its prompts ("4 prompts", "1 prompt")
+to the models used ("to Gemini 4 Carbon"; words of three letters or fewer in capitals, "GPT 5"),
+and for a revised post when it was last updated ("updated 1 December 2026"); the post's
 opening paragraph as plain text, cut at a word to at most 280 characters with "…"; and a link
 to the post, "Read it and see how it was written".
 
@@ -76,8 +77,8 @@ def test_a_card_tells_what_is_behind_the_post(docs):
     page = (docs / "index.html").read_text()
     assert '<h2><a href="why-ledger/">Why Ledger</a></h2>' in page
     assert '<time datetime="2026-12-17">17 December 2026</time>' in page
-    assert "4 exchanges with Gemini 4 Carbon" in page
-    assert "v1" in page
+    assert "4 prompts to Gemini 4 Carbon" in page
+    assert "v1" not in page and "updated" not in page
     assert "AI is going to be used in writing, and I believe it can help." in page
     assert "Second paragraph." not in page
     assert '<a href="why-ledger/">Read it and see how it was written</a>' in page
@@ -93,9 +94,9 @@ def test_one_exchange_several_models_and_a_revision(docs):
     page = (docs / "index.html").read_text()
     # First published date; the latest version; every model, in order of use.
     assert '<time datetime="2026-11-01">1 November 2026</time>' in page
-    assert "2 exchanges with Gpt 5 and Claude Opus 5" in page
-    assert "v2" in page
-    assert "1 exchange with Gemini 4 Carbon" in page
+    assert "2 prompts to GPT 5 and Claude Opus 5 · updated 1 December 2026" in page
+    assert "v2" not in page
+    assert "1 prompt to Gemini 4 Carbon" in page
     assert re.findall(r'<h2><a href="([^"]+)/">', page) == ["r", "one"]
 
 

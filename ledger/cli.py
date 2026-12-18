@@ -10,7 +10,7 @@ import time
 
 from ledger.snapshot import hook as snapshot_hook
 from ledger.importer import import_claude_code
-from ledger.site import build
+from ledger.site import build, index
 from ledger.watch import watch
 from pathlib import Path
 
@@ -209,6 +209,19 @@ def main():
     watch_parser = subparsers.add_parser("watch", help="Watch post.md for changes")
     watch_parser.add_argument("slug", nargs="?", default="", help="Post slug")
     watch_parser.set_defaults(func=cmd_watch)
+
+    # index subcommand
+    def cmd_index(args):
+        """Rewrite the homepage."""
+        try:
+            index(args.repo / "docs")
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    index_parser = subparsers.add_parser("index", help="Rewrite the homepage")
+    index_parser.add_argument("--repo", type=Path, required=True, help="Repository with docs/")
+    index_parser.set_defaults(func=cmd_index)
 
     args = parser.parse_args()
     
